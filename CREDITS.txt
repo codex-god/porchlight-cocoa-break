@@ -9,7 +9,7 @@ ART (all CC0, by Kenney - www.kenney.nl)
   Tiny Town                         - the cottage and the fence
   Pixel Platformer Food Expansion   - the cocoa mug and the candle
   Game Icons                        - warning and sound icons
-  Kenney Fonts (Kenney Pixel)       - all text
+  Kenney Fonts                      - Kenney Pixel (title), Kenney Mini Square (text)
 
 SOUND (all CC0, by Kenney - www.kenney.nl)
   Impact Sounds     - footsteps in snow

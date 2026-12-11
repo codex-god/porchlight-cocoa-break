@@ -7,6 +7,7 @@
 <link rel="icon" type="image/png" href="assets/kenney/icons/mug.png">
 <style>
   @font-face { font-family: 'KPixel'; src: url('assets/kenney/kenney-pixel.ttf'); }
+  @font-face { font-family: 'KMini'; src: url('assets/kenney/kenney-mini-square.ttf'); }
   html, body { margin: 0; height: 100%; background: #07081a; overflow: hidden; }
   body { display: flex; align-items: center; justify-content: center; }
   #game { display: block; image-rendering: pixelated; image-rendering: crisp-edges; cursor: crosshair; outline: none; }
@@ -567,7 +568,7 @@ function drawFrost() {
   g.addColorStop(0, 'rgba(200,225,255,0)');
   g.addColorStop(1, 'rgba(210,232,255,' + (0.5 * k) + ')');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  if (k > 0.4) text('The oil is running low', W / 2, H - 80, 22, 'rgba(220,235,255,' + (0.5 + 0.5 * Math.sin(time * 4)) + ')', 'center');
+  if (k > 0.4) text('The oil is running low', W / 2, H - 80, 24, 'rgba(220,235,255,' + (0.5 + 0.5 * Math.sin(time * 4)) + ')', 'center');
 }
 // the beam's landing spot: a faint ring so you can see where they'll walk
 function drawSpot() {
@@ -623,11 +624,11 @@ function drawDraftUI() {
     ctx.save(); ctx.globalAlpha = 0.6 + 0.4 * Math.sin(time * 18);
     ctx.drawImage(ic, lamp.x - sz / 2, lamp.y - 70 - sz / 2 + 10, sz, sz);
     ctx.restore();
-    text(lamp.shield ? 'shielding...' : 'DRAFT!  hold W / Up / right-click', lamp.x, 200 + Math.sin(k * 30) * 2, 26, lamp.shield ? '#bfe3ff' : '#ffffff', 'center');
+    text(lamp.shield ? 'shielding...' : 'DRAFT!  hold W / Up / right-click', lamp.x, 200 + Math.sin(k * 30) * 2, 24, lamp.shield ? '#bfe3ff' : '#ffffff', 'center');
   }
   if (draft.resultT > 0) {
     ctx.save(); ctx.globalAlpha = Math.min(1, draft.resultT * 2);
-    text(draft.result, lamp.x, 236 - (1.4 - draft.resultT) * 16, 28, draft.result === 'Steady!' ? '#ffe08a' : '#ffb0a0', 'center');
+    text(draft.result, lamp.x, 236 - (1.4 - draft.resultT) * 16, 24, draft.result === 'Steady!' ? '#ffe08a' : '#ffb0a0', 'center');
     ctx.restore();
   }
   if (lamp.shield) {
@@ -733,10 +734,21 @@ function drawMute() {
 }
 
 // ---------- HUD ----------
-function text(str, x, y, size, color, align = 'left', shadow = true) {
-  ctx.font = size + 'px KPixel, monospace'; ctx.textAlign = align; ctx.textBaseline = 'alphabetic';
-  if (shadow) { ctx.fillStyle = 'rgba(10,8,24,0.85)'; ctx.fillText(str, x + 2, y + 2); }
-  ctx.fillStyle = color; ctx.fillText(str, x, y);
+// Pixel fonts are only crisp at whole multiples of their grid on whole-pixel positions;
+// any other size blurs neighbouring letters together, so sizes snap to the grid.
+// Kenney Pixel's lowercase l carries a foot ('blizzard' reads as 'buzzard'), so it is kept
+// for the all-caps title only; everything else uses Kenney Mini Square (8 px grid, all caps).
+const FONTS = { body: { name: 'KMini', grid: 8 }, title: { name: 'KPixel', grid: 16 } };
+function fontSize(size, grid) { return grid * Math.max(1, Math.round(size / grid)); }
+function text(str, x, y, size, color, align = 'left', shadow = true, face = 'body') {
+  const F = FONTS[face], px = fontSize(size, F.grid), u = px / F.grid;
+  ctx.font = px + 'px ' + F.name + ', monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  let w = align === 'left' ? 0 : ctx.measureText(str).width;
+  // place the left edge on a font-pixel boundary so every glyph lands on the grid
+  let lx = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
+  lx = Math.round(lx / u) * u; y = Math.round(y);
+  if (shadow) { ctx.fillStyle = 'rgba(10,8,24,0.85)'; ctx.fillText(str, lx + u, y + u); }
+  ctx.fillStyle = color; ctx.fillText(str, lx, y);
 }
 function drawHUD() {
   // oil: a candle and a bar that frosts over as it runs low
@@ -748,12 +760,12 @@ function drawHUD() {
   ctx.fillStyle = low ? (Math.sin(time * 8) > 0 ? '#ff9a52' : '#ffcf7a') : '#ffb347';
   ctx.fillRect(bx, by, bw * f, bh);
   ctx.fillStyle = 'rgba(255,240,200,0.35)'; ctx.fillRect(bx, by, bw * f, 3);
-  text(lamp.bright ? 'OIL  - burning bright' : 'OIL', bx, by + bh + 20, 20, lamp.bright ? '#ffd27a' : '#d9cbb8');
+  text(lamp.bright ? 'OIL  - burning bright' : 'OIL', bx, by + bh + 24, 24, lamp.bright ? '#ffd27a' : '#d9cbb8');
   // travelers home
-  spr('food', 89, W - 160, 8, 2);
+  spr('food', 89, W - 196, 8, 2);
   const N = NIGHTS[nightIdx];
-  text(game.nightHome + ' / ' + N.travelers.length + ' home', W - 118, 38, 28, '#ffe2b0');
-  text('Night ' + (nightIdx + 1) + ' - ' + N.name, W / 2, H - 14, 22, 'rgba(230,220,255,0.55)', 'center');
+  text(game.nightHome + ' / ' + N.travelers.length + ' home', W - 16, 38, 24, '#ffe2b0', 'right');
+  text('Night ' + (nightIdx + 1) + ' - ' + N.name, W / 2, H - 14, 24, 'rgba(230,220,255,0.55)', 'center');
 }
 
 // ---------- nights ----------
@@ -766,7 +778,7 @@ const NIGHTS = [
     tip: 'When the wind rises, hold W, Up or right-click to shield the flame.' },
   { name: 'Squall', seed: 37, oil: 100, ice: 2, drift: 1, props: 12, drafts: { min: 8, max: 11 }, squall: true,
     travelers: [['bottom', 0], ['left', 5], ['right', 12]],
-    tip: 'Squalls shorten your reach. Hold click or Space to burn brighter - it drinks oil.' },
+    tip: 'Squalls cut your reach. Burning brighter (hold click) drinks oil.' },
   { name: 'Two Roads', seed: 41, oil: 100, ice: 2, drift: 2, props: 12, drafts: { min: 6, max: 9 }, squall: false,
     travelers: [['left', 0], ['right', 0], ['bottom', 16], ['left', 22]],
     tip: 'Two at once, from opposite sides. Take turns.' },
@@ -828,20 +840,20 @@ function panel(x, y, w, h) {
   ctx.strokeStyle = 'rgba(255,200,120,0.55)'; ctx.lineWidth = 2; ctx.strokeRect(x + 4, y + 4, w - 8, h - 8);
 }
 function drawTitle() {
-  text('PORCHLIGHT', W / 2, 270, 96, '#ffd58a', 'center');
-  text('You are the lamp someone left on.', W / 2, 312, 30, '#e8dcff', 'center');
+  text('PORCHLIGHT', W / 2, 270, 96, '#ffd58a', 'center', true, 'title');
+  text('You are the lamp someone left on.', W / 2, 312, 24, '#e8dcff', 'center');
   const a = 0.6 + 0.4 * Math.sin(time * 3);
-  ctx.save(); ctx.globalAlpha = a; text('Click to light the lamp', W / 2, 400, 34, '#ffffff', 'center'); ctx.restore();
-  text('Mouse: aim the beam    Hold click / Space: burn brighter', W / 2, 470, 22, '#cbbfe0', 'center');
-  text('W / Up / right-click: shield the flame from drafts', W / 2, 498, 22, '#cbbfe0', 'center');
-  text('P / Esc: pause     M: mute     C: credits', W / 2, 526, 22, '#cbbfe0', 'center');
+  ctx.save(); ctx.globalAlpha = a; text('Click to light the lamp', W / 2, 404, 40, '#ffffff', 'center'); ctx.restore();
+  text('Mouse: aim the beam    Hold click / Space: burn brighter', W / 2, 468, 24, '#cbbfe0', 'center');
+  text('W / Up / right-click: shield the flame from drafts', W / 2, 502, 24, '#cbbfe0', 'center');
+  text('P / Esc: pause     M: mute     C: credits', W / 2, 536, 24, '#cbbfe0', 'center');
 }
 function drawIntro() {
   const N = NIGHTS[nightIdx];
   const a = Math.min(1, game.t * 2, (3.2 - game.t) * 2);
   ctx.save(); ctx.globalAlpha = Math.max(0, a);
   text('Night ' + (nightIdx + 1), W / 2, 300, 40, '#e8dcff', 'center');
-  text(N.name, W / 2, 352, 64, '#ffd58a', 'center');
+  text(N.name, W / 2, 352, 56, '#ffd58a', 'center');
   text(N.tip, W / 2, 400, 24, '#ffffff', 'center');
   ctx.restore();
 }
@@ -849,12 +861,12 @@ function drawOver() {
   const R = game.results[nightIdx], N = NIGHTS[nightIdx];
   const a = Math.min(1, game.t * 2);
   ctx.save(); ctx.globalAlpha = a;
-  panel(250, 200, 460, 230);
+  panel(100, 200, 760, 236);
   text(game.overOk ? 'Everyone is home.' : 'The lamp burned low.', W / 2, 252, 40, '#ffd58a', 'center');
   text(R.home + ' of ' + R.of + ' travelers came in from the cold', W / 2, 292, 24, '#ffffff', 'center');
-  if (!game.overOk && R.home < R.of) text('Anyone still out sheltered in the old barn till morning.', W / 2, 320, 20, '#cbbfe0', 'center');
-  for (let i = 0; i < R.home; i++) spr('food', 89, W / 2 - R.home * 22 + i * 44, 330, 2);
-  if (game.t > 0.8) text(nightIdx + 1 < NIGHTS.length ? 'Click for the next night' : 'Click to see the dawn', W / 2, 408, 24, '#ffe8c0', 'center');
+  if (!game.overOk && R.home < R.of) text('Anyone still out sheltered in the old barn till morning.', W / 2, 324, 24, '#cbbfe0', 'center');
+  for (let i = 0; i < R.home; i++) spr('food', 89, W / 2 - R.home * 22 + i * 44, 336, 2);
+  if (game.t > 0.8) text(nightIdx + 1 < NIGHTS.length ? 'Click for the next night' : 'Click to see the dawn', W / 2, 414, 24, '#ffe8c0', 'center');
   ctx.restore();
 }
 function drawDawn() {
@@ -872,11 +884,11 @@ function drawDawn() {
   });
   const a = Math.min(1, Math.max(0, (game.t - 2.5) * 1.2));
   ctx.save(); ctx.globalAlpha = a;
-  panel(230, 400, 500, 200);
-  text('Dawn. You can rest now.', W / 2, 446, 44, '#ffd58a', 'center');
-  text('Lights left on: ' + game.results.filter(r => r && r.ok).length + ' of ' + NIGHTS.length + ' nights', W / 2, 482, 26, '#ffffff', 'center');
-  text('Travelers home: ' + total + ' of ' + all, W / 2, 512, 26, '#ffffff', 'center');
-  if (game.t > 4) text('Click to play again    C: credits', W / 2, 560, 22, '#ffe8c0', 'center');
+  panel(180, 400, 600, 200);
+  text('Dawn. You can rest now.', W / 2, 446, 40, '#ffd58a', 'center');
+  text('Lights left on: ' + game.results.filter(r => r && r.ok).length + ' of ' + NIGHTS.length + ' nights', W / 2, 482, 24, '#ffffff', 'center');
+  text('Travelers home: ' + total + ' of ' + all, W / 2, 512, 24, '#ffffff', 'center');
+  if (game.t > 4) text('Click to play again    C: credits', W / 2, 560, 24, '#ffe8c0', 'center');
   ctx.restore();
 }
 
@@ -954,9 +966,9 @@ function frame(now) {
     const tipA = Math.min(1, Math.max(0, (11 - game.nightT) / 2));
     if (game.noteT > 0) {
       game.noteT -= 1 / 60;
-      ctx.save(); ctx.globalAlpha = Math.min(1, game.noteT); text(game.note, W / 2, 250, 34, '#ffe08a', 'center'); ctx.restore();
+      ctx.save(); ctx.globalAlpha = Math.min(1, game.noteT); text(game.note, W / 2, 250, 24, '#ffe08a', 'center'); ctx.restore();
     }
-    if (tipA > 0) { ctx.save(); ctx.globalAlpha = tipA; text(NIGHTS[nightIdx].tip, W / 2, H - 46, 22, '#fff4dc', 'center'); ctx.restore(); }
+    if (tipA > 0) { ctx.save(); ctx.globalAlpha = tipA; text(NIGHTS[nightIdx].tip, W / 2, H - 46, 24, '#fff4dc', 'center'); ctx.restore(); }
   }
   else if (game.state === 'title') drawTitle();
   else if (game.state === 'intro') { drawHUD(); drawIntro(); }
@@ -969,29 +981,29 @@ function frame(now) {
 function drawPaused() {
   ctx.fillStyle = 'rgba(8,6,20,0.06)'; ctx.fillRect(0, 0, W, H);
   panel(330, 250, 300, 120);
-  text('Paused', W / 2, 305, 48, '#ffd58a', 'center');
-  text('P / Esc / click to resume', W / 2, 342, 22, '#ffffff', 'center');
+  text('Paused', W / 2, 305, 40, '#ffd58a', 'center');
+  text('P / Esc / click to resume', W / 2, 342, 24, '#ffffff', 'center');
 }
 const CREDIT_LINES = [
   ['Porchlight', '#ffd58a', 56],
-  ['made for Cocoa Break Jam 2026 - "Leave a Light On"', '#e8dcff', 22],
-  ['', '', 14],
-  ['Art - Kenney (CC0)', '#ffe2b0', 30],
-  ['Tiny Ski, Tiny Town, Pixel Platformer Food Expansion,', '#ffffff', 22],
-  ['Game Icons, Kenney Fonts', '#ffffff', 22],
-  ['', '', 10],
-  ['Sound - Kenney (CC0)', '#ffe2b0', 30],
-  ['Impact Sounds, RPG Audio, Interface Sounds, Music Jingles', '#ffffff', 22],
-  ['Wind and warm pad synthesised live with WebAudio', '#cbbfe0', 22],
-  ['', '', 10],
+  ['made for Cocoa Break Jam 2026 - "Leave a Light On"', '#e8dcff', 24],
+  ['', '', 8],
+  ['Art - Kenney (CC0)', '#ffe2b0', 24],
+  ['Tiny Ski, Tiny Town, Pixel Platformer Food Expansion,', '#ffffff', 24],
+  ['Game Icons, Kenney Fonts', '#ffffff', 24],
+  ['', '', 8],
+  ['Sound - Kenney (CC0)', '#ffe2b0', 24],
+  ['Impact Sounds, RPG Audio, Interface Sounds, Music Jingles', '#ffffff', 24],
+  ['Wind and warm pad synthesised live with WebAudio', '#cbbfe0', 24],
+  ['', '', 8],
   ['www.kenney.nl - thank you, Kenney!', '#ffd58a', 24],
 ];
 function drawCredits() {
   ctx.fillStyle = 'rgba(8,6,20,0.78)'; ctx.fillRect(0, 0, W, H);
-  let y = 130;
+  let y = 120;
   for (const [str, col, size] of CREDIT_LINES) { if (str) text(str, W / 2, y, size, col, 'center'); y += size + 12; }
   spr('food', 89, W / 2 - 18, y + 4, 2);
-  text('Click to go back', W / 2, 610, 22, '#ffe8c0', 'center');
+  text('Click to go back', W / 2, 610, 24, '#ffe8c0', 'center');
 }
 requestAnimationFrame(frame);
 window.PL = { audio, lamp, input, travelers, draft, game, NIGHTS, startNight, get home() { return homeCount; }, get night() { return nightIdx; } };
