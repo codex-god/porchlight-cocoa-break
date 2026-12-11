@@ -93,8 +93,8 @@ function updateDrafts(dt) {
   draft.timer -= dt;
   if (draft.timer <= 0) { draft.warn = WARN_TIME; draft.dir = Math.random() < 0.5 ? -1 : 1; onDraftWarn(); }
 }
-function onShielded() { sfx('steady', 0.5); }
-function onGutter() { sfx('creak', 0.5); sputter(); }
+function onShielded() { sfx('steady', 0.5); burst(lamp.x, lamp.y - 4, 8, 'spark'); }
+function onGutter() { sfx('creak', 0.5); sputter(); game.shake = 0.4; burst(lamp.x, lamp.y, 10, 'spark'); }
 function onDraftWarn() { sfx('cloth', 0.7, draft.dir * 0.6); whoosh(draft.dir); }
 // a rising gust: noise swept through a band-pass, panned to the side it comes from
 function whoosh(dir) {
@@ -445,6 +445,7 @@ function updateTravelers(dt) {
     if (sp > 4) {
       const before = Math.floor(t.step);
       t.step += dt * sp * 0.12; if (Math.abs(t.vx) > 3) t.face = t.vx < 0 ? -1 : 1;
+      if (Math.floor(t.step) !== before && t.on !== 'ice') addPrint(t);
       // footsteps crunch in the snow (only for those walking in the light)
       if (Math.floor(t.step) !== before && t.state === 'follow' && time - audio.lastStep > 0.09) {
         audio.lastStep = time; sfx('step', t.on === 'drift' ? 0.32 : 0.2, panOf(t.x), t.yeti ? 0.7 : 1);
@@ -458,11 +459,11 @@ function onHome(t) {
   lamp.oil = Math.min(100, lamp.oil + OIL.perTraveler);
   sfx('doorOpen', 0.6, panOf(t.x)); setTimeout(() => { sfx('doorClose', 0.5, panOf(t.x)); sfx('clink', 0.6, 0, 1.1); }, 450);
   game.nightHome++; game.rescued.push(t);
+  addMug(); burst(COTTAGE.door.x, COTTAGE.door.y - 20, 18, 'spark'); game.shake = Math.max(game.shake || 0, 0.15);
 }
 
-function drawTravelers() {
-  for (const t of travelers) {
-    if (t.state === 'home') continue;
+function drawTraveler(t) {
+  {
     const frame = t.look[Math.floor(t.step) % 2];
     const bob = t.state === 'enter' ? -Math.sin(t.hop * Math.PI) * 14 : 0;
     const sc = t.state === 'enter' ? S * (1 - t.hop * 0.4) : S;
@@ -489,11 +490,96 @@ function drawScene() {
   if (!groundBaked) { ctx.fillStyle = '#dfe9f5'; ctx.fillRect(0, 0, W, H); return; }
   ctx.drawImage(ground, 0, 0);
   drawHazards();
+  drawFootprints();
   // props and travelers sorted together so nobody walks "over" a tree
-  const list = props.map(p => ({ y: p.y, f: () => spr(p.sheet, p.id, p.x - T / 2, p.y - T + 8) }));
+  const yard = game.state === 'dawn';
+  const list = props.filter(p => !yard || p.y > 340 || p.y < 170).map(p => ({ y: p.y, f: () => spr(p.sheet, p.id, p.x - T / 2, p.y - T + 8) }));
+  for (const t of travelers) if (t.state !== 'home') list.push({ y: t.y, f: () => drawTraveler(t) });
   drawCottage();
+  drawSill();
   for (const p of list.sort((a, b) => a.y - b.y)) p.f();
-  drawTravelers();
+}
+
+// ---------- juice: footprints, particles, mugs on the sill, frost ----------
+const prints = [], parts = [];
+function addPrint(t) {
+  const side = Math.floor(t.step) % 2 ? 1 : -1, a = Math.atan2(t.vy, t.vx);
+  prints.push({ x: t.x + Math.cos(a + Math.PI / 2) * side * 4, y: t.y + Math.sin(a + Math.PI / 2) * side * 4, age: 0, big: t.yeti });
+  if (prints.length > 400) prints.shift();
+}
+function drawFootprints() {
+  for (const f of prints) {
+    const a = Math.max(0, 1 - f.age / 30);
+    ctx.fillStyle = 'rgba(110,130,185,' + (0.45 * a) + ')';
+    const s = f.big ? 6 : 4; ctx.fillRect(Math.round(f.x - s / 2), Math.round(f.y - 2), s, s - 1);
+  }
+}
+function burst(x, y, n, kind) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, v = kind === 'spark' ? 40 + Math.random() * 90 : 10 + Math.random() * 30;
+    parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - (kind === 'spark' ? 40 : 10), life: 0, max: 0.6 + Math.random() * 0.6, kind });
+  }
+}
+function updateParts(dt) {
+  for (const f of prints) f.age += dt;
+  while (prints.length && prints[0].age > 30) prints.shift();
+  for (const p of parts) {
+    p.life += dt; p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.kind === 'spark') p.vy += 160 * dt; else { p.vx *= 0.96; p.vy -= 6 * dt; p.x += Math.sin(time * 3 + p.y * 0.1) * 6 * dt; }
+  }
+  for (let i = parts.length - 1; i >= 0; i--) if (parts[i].life > parts[i].max) parts.splice(i, 1);
+  // steam curling up from each mug on the sill
+  for (const m of sill) if (Math.random() < dt * 2.2) parts.push({ x: m.x + 2 + Math.random() * 8, y: m.y - 6, vx: 0, vy: -12, life: 0, max: 1.4, kind: 'steam' });
+  for (const t of travelers) if (t.on === 'drift' && Math.hypot(t.vx, t.vy) > 6 && Math.random() < dt * 8) burst(t.x, t.y - 4, 1, 'puff');
+}
+function drawParts() {
+  ctx.save();
+  for (const p of parts) {
+    const a = 1 - p.life / p.max;
+    if (p.kind === 'spark') { ctx.fillStyle = 'rgba(255,' + (200 + Math.floor(55 * a)) + ',120,' + a + ')'; ctx.fillRect(p.x, p.y, 3, 3); }
+    else if (p.kind === 'steam') { ctx.fillStyle = 'rgba(255,250,240,' + (0.45 * a) + ')'; ctx.fillRect(p.x, p.y, 3, 3); }
+    else { ctx.fillStyle = 'rgba(240,246,255,' + (0.8 * a) + ')'; ctx.fillRect(p.x, p.y, 3, 3); }
+  }
+  ctx.restore();
+}
+// every traveler who makes it in leaves a mug of cocoa on the windowsill
+const sill = [];
+function addMug() {
+  const i = sill.length, slots = [384, 410, 436, 552, 578, 404, 560, 422, 540];
+  sill.push({ x: slots[i % slots.length], y: 128 + (i >= 5 ? -2 : 0), pop: 0 });
+}
+function drawSill() {
+  for (const m of sill) {
+    m.pop = Math.min(1, m.pop + 1 / 60 * 3);
+    const k = m.pop < 1 ? 1 + Math.sin(m.pop * Math.PI) * 0.6 : 1, sz = 18 * 1.2 * k;
+    spr('food', 89, m.x + 9 - sz / 2, m.y - sz + 4, 1.2 * k);
+  }
+}
+function drawFrost() {
+  if (game.state !== 'play' || lamp.oil > 25) return;
+  const k = 1 - lamp.oil / 25;
+  const g = ctx.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, H * 0.85);
+  g.addColorStop(0, 'rgba(200,225,255,0)');
+  g.addColorStop(1, 'rgba(210,232,255,' + (0.5 * k) + ')');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  if (k > 0.4) text('The oil is running low', W / 2, H - 46, 22, 'rgba(220,235,255,' + (0.5 + 0.5 * Math.sin(time * 4)) + ')', 'center');
+}
+// the beam's landing spot: a faint ring so you can see where they'll walk
+function drawSpot() {
+  if (game.state !== 'play' || lamp.power < 0.3) return;
+  ctx.save(); ctx.strokeStyle = 'rgba(255,230,170,0.35)'; ctx.lineWidth = 2;
+  ctx.setLineDash([6, 6]); ctx.lineDashOffset = -time * 20;
+  ctx.beginPath(); ctx.arc(lamp.sx, lamp.sy, 14 + Math.sin(time * 4) * 2, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+}
+// the room behind the window warms as it fills: a glow over the cottage and a warm grade over the scene
+function drawHomeGlow() {
+  const n = sill.length; if (!n) return;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const r = 120 + 14 * Math.min(n, 9);
+  const g = ctx.createRadialGradient(lamp.x, 70, 0, lamp.x, 70, r);
+  g.addColorStop(0, 'rgba(255,150,60,' + Math.min(0.28, 0.05 * n) + ')'); g.addColorStop(1, 'rgba(255,120,40,0)');
+  ctx.fillStyle = g; ctx.fillRect(lamp.x - r, 70 - r, r * 2, r * 2);
+  ctx.restore();
 }
 
 // ---------- snow ----------
@@ -691,15 +777,15 @@ const game = { state: 'title', t: 0, dark: 1, squall: 0, nightT: 0, spawned: 0, 
 function startNight(i) {
   nightIdx = i;
   const N = NIGHTS[i];
-  travelers.length = 0;
+  travelers.length = 0; sill.length = 0; prints.length = 0; parts.length = 0;
   makeLayout(N.seed, N);
-  lamp.oil = N.oil; lamp.out = false;
+  lamp.oil = N.oil; lamp.out = false; game.dark = 1;
   draft.cfg = null; draft.warn = 0; draft.gutter = 0; draft.timer = 5;
   game.nightT = 0; game.spawned = 0; game.nightHome = 0; game.squall = 0;
   game.state = 'intro'; game.t = 0;
   onNightStart(i);
 }
-function onNightStart(i) { sfx('strike', 0.7); setTimeout(() => sfx('jNight', 0.45), 300); }
+function onNightStart(i) { burst(lamp.x, lamp.y, 16, 'spark'); sfx('strike', 0.7); setTimeout(() => sfx('jNight', 0.45), 300); }
 function onNightOver(ok) { sfx(ok ? 'jHome' : 'jLow', 0.5); }
 function onDawn() { sfx('jDawn', 0.55); }
 
@@ -718,13 +804,13 @@ function updatePlay(dt) {
 }
 function endNight(ok) {
   game.state = 'over'; game.t = 0; game.overOk = ok;
-  game.results[nightIdx] = { home: game.nightHome, of: NIGHTS[nightIdx].travelers.length, oil: Math.round(lamp.oil) };
+  game.results[nightIdx] = { home: game.nightHome, of: NIGHTS[nightIdx].travelers.length, oil: Math.round(lamp.oil), ok };
   draft.cfg = null; draft.warn = 0;
   onNightOver(ok);
 }
 function advance() {
   if (nightIdx + 1 < NIGHTS.length) startNight(nightIdx + 1);
-  else { game.state = 'dawn'; game.t = 0; travelers.length = 0; onDawn(); }
+  else { game.state = 'dawn'; game.t = 0; travelers.length = 0; sill.length = 0; onDawn(); }
 }
 function newGame() {
   game.rescued = []; game.results = []; homeCount = 0;
@@ -782,8 +868,8 @@ function drawDawn() {
   const a = Math.min(1, Math.max(0, (game.t - 2.5) * 1.2));
   ctx.save(); ctx.globalAlpha = a;
   panel(230, 400, 500, 200);
-  text('Dawn.', W / 2, 446, 48, '#ffd58a', 'center');
-  text('Lights left on: ' + NIGHTS.length + ' nights', W / 2, 482, 26, '#ffffff', 'center');
+  text('Dawn. You can rest now.', W / 2, 446, 44, '#ffd58a', 'center');
+  text('Lights left on: ' + game.results.filter(r => r && r.ok).length + ' of ' + NIGHTS.length + ' nights', W / 2, 482, 26, '#ffffff', 'center');
   text('Travelers home: ' + total + ' of ' + all, W / 2, 512, 26, '#ffffff', 'center');
   if (game.t > 4) text('Click to play again    C: credits', W / 2, 560, 22, '#ffe8c0', 'center');
   ctx.restore();
@@ -799,7 +885,7 @@ function frame(now) {
   game.t += dt;
   switch (game.state) {
     case 'title':
-      lamp.out = true; lamp.oil = 100;
+      lamp.out = true; lamp.oil = 100; game.dark = 0.9;
       if (P.KeyC) game.state = 'credits';
       else if (click || P.Enter || P.Space) newGame();
       break;
@@ -825,6 +911,10 @@ function frame(now) {
   if (game.state === 'play' || game.state === 'over') updateTravelers(dt);
   updateSnow(dt);
   updateAudio(dt);
+  updateParts(dt);
+  game.shake = Math.max(0, (game.shake || 0) - dt);
+  ctx.save();
+  if (game.shake > 0) ctx.translate((Math.random() - 0.5) * 8 * game.shake, (Math.random() - 0.5) * 8 * game.shake);
   drawScene();
   drawLight();
   if (!PL.dbgNoDark && game.dark > 0) {
@@ -838,11 +928,21 @@ function frame(now) {
   if (game.state === 'dawn') {
     // dawn: a rosy wash comes up over the snow
     ctx.save(); ctx.globalCompositeOperation = 'soft-light';
-    ctx.fillStyle = 'rgba(255,170,140,' + Math.min(0.6, game.t / 6) + ')'; ctx.fillRect(0, 0, W, H); ctx.restore();
+    ctx.fillStyle = 'rgba(255,170,140,' + Math.min(0.6, game.t / 6) + ')'; ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'lighter';
+    const sg = ctx.createRadialGradient(W * 0.85, -40, 0, W * 0.85, -40, 520);
+    sg.addColorStop(0, 'rgba(255,200,120,' + Math.min(0.45, game.t / 8) + ')'); sg.addColorStop(1, 'rgba(255,160,100,0)');
+    ctx.fillStyle = sg; ctx.fillRect(0, 0, W, H);
+    ctx.restore();
   }
   drawWarmth();
+  drawHomeGlow();
+  drawParts();
   drawSnow();
+  drawSpot();
   drawBubbles();
+  ctx.restore();
+  drawFrost();
   if (game.state === 'play') { drawDraftUI(); drawHUD(); }
   else if (game.state === 'title') drawTitle();
   else if (game.state === 'intro') { drawHUD(); drawIntro(); }
