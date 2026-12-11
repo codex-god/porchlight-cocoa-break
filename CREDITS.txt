@@ -17,6 +17,7 @@ SOUND (all CC0, by Kenney - www.kenney.nl)
   Interface Sounds  - chimes, clink, match strike, ticks
   Music Jingles     - pizzicato jingles for nightfall, homecoming and dawn
 
-The wind and the warm pad are synthesised live in the browser with WebAudio.
+The wind, the warm pad and the music-box melody are synthesised live in the
+browser with WebAudio.
 
 Kenney's assets are public domain (CC0 1.0); see assets/kenney/LICENSE-kenney.txt.

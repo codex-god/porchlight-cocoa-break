@@ -667,7 +667,7 @@ function audioStart() {
         .then(d => { audio.buf[k][i] = d; }).catch(() => {});
     });
   }
-  startWind(); startPad();
+  startWind(); startPad(); startMusicBox();
 }
 function sfx(name, vol = 0.6, pan = 0, rate = 1, tries = 0) {
   const a = audio.ctx; if (!a) return;
@@ -709,6 +709,43 @@ function startPad() {
   audio.pad = { out, voices, chord: -1 };
 }
 const CHORDS = [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]]; // Am F C G, low and slow
+// A music box plays over the pad: eight steps per chord (0.75 s each), two four-bar
+// phrases that alternate, every note taken from the chord underneath it.
+const STEP = 0.75;
+const MELODY = [
+  [[76, 0, 72, 69, 72, 0, 74, 76], [77, 0, 76, 72, 69, 0, 72, 0], [72, 0, 76, 79, 76, 0, 74, 72], [74, 0, 71, 67, 71, 74, 0, 0]],
+  [[81, 0, 0, 76, 0, 72, 0, 0], [77, 0, 0, 72, 0, 69, 0, 0], [79, 0, 76, 0, 72, 0, 76, 0], [74, 0, 0, 71, 0, 67, 0, 0]],
+];
+function startMusicBox() {
+  const a = audio.ctx, out = a.createGain(); out.gain.value = 0;
+  // a short echo gives the tines a little room to ring in
+  const dl = a.createDelay(1), fb = a.createGain(), wet = a.createGain(), lp = a.createBiquadFilter();
+  dl.delayTime.value = STEP / 2; fb.gain.value = 0.28; wet.gain.value = 0.3; lp.type = 'lowpass'; lp.frequency.value = 2600;
+  out.connect(audio.master); out.connect(dl); dl.connect(lp); lp.connect(fb); fb.connect(dl); lp.connect(wet); wet.connect(audio.master);
+  audio.box = { out, next: Math.ceil(time / STEP) };
+}
+function pluck(midi, at, vel) {
+  const a = audio.ctx, f = 440 * Math.pow(2, (midi - 69) / 12);
+  // a fundamental plus a bright, quickly fading upper partial: the sound of a comb tine
+  for (const [mul, amp, dec] of [[1, 1, 1.6], [4.02, 0.22, 0.25], [2, 0.18, 0.6]]) {
+    const o = a.createOscillator(), g = a.createGain();
+    o.type = 'sine'; o.frequency.value = f * mul;
+    g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(amp * vel, at + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + dec);
+    o.connect(g); g.connect(audio.box.out); o.start(at); o.stop(at + dec + 0.05);
+  }
+}
+function updateMusicBox() {
+  const a = audio.ctx, B = audio.box; if (!B || a.state !== 'running') return;
+  const level = game.state === 'dawn' ? 0.2 : game.state === 'play' ? 0.13 : 0.11;
+  B.out.gain.setTargetAtTime(level, a.currentTime, 0.5);
+  if (B.next * STEP < time - 1) B.next = Math.ceil(time / STEP); // skip ahead after a long stall
+  while (B.next * STEP < time + 0.2) {
+    const step = B.next++, bar = Math.floor(step / 8) % 4, phrase = Math.floor(step / 32) % 2;
+    const n = MELODY[phrase][bar][step % 8];
+    if (n) pluck(n, a.currentTime + Math.max(0, step * STEP - time), step % 8 === 0 ? 1 : 0.75);
+  }
+}
 function updateAudio(dt) {
   const a = audio.ctx; if (!a) return;
   const t = a.currentTime;
@@ -727,6 +764,7 @@ function updateAudio(dt) {
       for (const v of audio.pad.voices) v.o.frequency.setTargetAtTime(440 * Math.pow(2, (CHORDS[c][v.i] - 69) / 12), t, 0.6);
     }
   }
+  updateMusicBox();
 }
 function toggleMute() {
   audio.muted = !audio.muted;
@@ -1000,7 +1038,7 @@ const CREDIT_LINES = [
   ['', '', 8],
   ['Sound - Kenney (CC0)', '#ffe2b0', 24],
   ['Impact Sounds, RPG Audio, Interface Sounds, Music Jingles', '#ffffff', 24],
-  ['Wind and warm pad synthesised live with WebAudio', '#cbbfe0', 24],
+  ['Wind, warm pad and music box synthesised live with WebAudio', '#cbbfe0', 24],
   ['', '', 8],
   ['www.kenney.nl - thank you, Kenney!', '#ffd58a', 24],
 ];
