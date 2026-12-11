@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Porchlight</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #07081a; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  #game { display: block; image-rendering: pixelated; image-rendering: crisp-edges; cursor: crosshair; outline: none; }
+</style>
+</head>
+<body>
+<canvas id="game" width="960" height="640" tabindex="0"></canvas>
+<script>
+"use strict";
+// ---------------------------------------------------------------------------
+// Porchlight: you are the lamp left on in a cottage window.
+// ---------------------------------------------------------------------------
+const W = 960, H = 640;
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+// Offscreen darkness layer: filled dark, then light shapes are cut out of it.
+const dark = document.createElement('canvas'); dark.width = W; dark.height = H;
+const dctx = dark.getContext('2d');
+
+function fit() {
+  const s = Math.min(window.innerWidth / W, window.innerHeight / H);
+  cv.style.width = Math.floor(W * s) + 'px';
+  cv.style.height = Math.floor(H * s) + 'px';
+}
+window.addEventListener('resize', fit); fit();
+
+// ---------- input ----------
+const input = { mx: W / 2, my: H / 2 - 120, bright: false, shield: false, keys: {} };
+function toCanvas(e) {
+  const r = cv.getBoundingClientRect();
+  return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height];
+}
+cv.addEventListener('mousemove', e => { [input.mx, input.my] = toCanvas(e); });
+cv.addEventListener('mousedown', e => {
+  [input.mx, input.my] = toCanvas(e);
+  if (e.button === 0) input.mouseL = true;
+  if (e.button === 2) input.mouseR = true;
+  cv.focus();
+});
+window.addEventListener('mouseup', e => { if (e.button === 0) input.mouseL = false; if (e.button === 2) input.mouseR = false; });
+cv.addEventListener('contextmenu', e => e.preventDefault());
+window.addEventListener('keydown', e => {
+  input.keys[e.code] = true;
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+});
+window.addEventListener('keyup', e => { input.keys[e.code] = false; });
+
+// ---------- the lamp ----------
+const lamp = { x: W / 2, y: H - 72, angle: -Math.PI / 2, len: 200, flick: 0 };
+const LAMP = { reach: 330, reachBright: 500, half: 0.24, halfBright: 0.40, pool: 62, poolBright: 96 };
+
+function lampShape(t) {
+  const bright = input.mouseL || input.keys.Space;
+  const k = bright ? 1 : 0;
+  lamp.bright = bright;
+  const dx = input.mx - lamp.x, dy = input.my - lamp.y;
+  lamp.angle = Math.atan2(Math.min(dy, -10), dx);
+  const reach = LAMP.reach + (LAMP.reachBright - LAMP.reach) * k;
+  lamp.len = Math.max(90, Math.min(Math.hypot(dx, dy), reach));
+  lamp.half = LAMP.half + (LAMP.halfBright - LAMP.half) * k;
+  lamp.pool = LAMP.pool + (LAMP.poolBright - LAMP.pool) * k;
+  lamp.flick = Math.sin(t * 13) * 0.5 + Math.sin(t * 7.3) * 0.3 + Math.sin(t * 23.1) * 0.2;
+  lamp.sx = lamp.x + Math.cos(lamp.angle) * lamp.len;
+  lamp.sy = lamp.y + Math.sin(lamp.angle) * lamp.len;
+}
+
+// Cut the lamp's light out of the darkness layer.
+function drawLight() {
+  dctx.globalCompositeOperation = 'source-over';
+  dctx.fillStyle = 'rgba(7,9,28,0.95)';
+  dctx.fillRect(0, 0, W, H);
+  dctx.globalCompositeOperation = 'destination-out';
+  const f = 1 + lamp.flick * 0.025;
+  // the cone: three nested sectors give it a soft, feathered edge
+  const L = lamp.len * f + lamp.pool * 0.35;
+  for (const [hk, a] of [[1.0, 0.45], [0.72, 0.6], [0.45, 0.85]]) {
+    const g0 = dctx.createRadialGradient(lamp.x, lamp.y, 8, lamp.x, lamp.y, L);
+    g0.addColorStop(0, 'rgba(0,0,0,' + a + ')');
+    g0.addColorStop(0.75, 'rgba(0,0,0,' + (a * 0.8) + ')');
+    g0.addColorStop(1, 'rgba(0,0,0,0)');
+    dctx.fillStyle = g0;
+    dctx.beginPath();
+    dctx.moveTo(lamp.x, lamp.y);
+    dctx.arc(lamp.x, lamp.y, L, lamp.angle - lamp.half * hk, lamp.angle + lamp.half * hk);
+    dctx.closePath();
+    dctx.fill();
+  }
+  let g;
+  // the pool where the beam lands
+  const P = lamp.pool * f;
+  g = dctx.createRadialGradient(lamp.sx, lamp.sy, 0, lamp.sx, lamp.sy, P);
+  g.addColorStop(0, 'rgba(0,0,0,1)');
+  g.addColorStop(0.6, 'rgba(0,0,0,0.8)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  dctx.fillStyle = g;
+  dctx.beginPath(); dctx.arc(lamp.sx, lamp.sy, P, 0, Math.PI * 2); dctx.fill();
+  // glow around the window itself
+  g = dctx.createRadialGradient(lamp.x, lamp.y, 0, lamp.x, lamp.y, 110 * f);
+  g.addColorStop(0, 'rgba(0,0,0,1)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  dctx.fillStyle = g;
+  dctx.beginPath(); dctx.arc(lamp.x, lamp.y, 110 * f, 0, Math.PI * 2); dctx.fill();
+}
+
+function drawWarmth() {
+  // a warm tint laid over whatever the lamp touches
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createRadialGradient(lamp.x, lamp.y, 0, lamp.x, lamp.y, lamp.len + lamp.pool);
+  g.addColorStop(0, 'rgba(255,170,80,0.28)');
+  g.addColorStop(1, 'rgba(255,140,60,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(lamp.x, lamp.y);
+  ctx.arc(lamp.x, lamp.y, lamp.len + lamp.pool * 0.4, lamp.angle - lamp.half, lamp.angle + lamp.half);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.arc(lamp.sx, lamp.sy, lamp.pool, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+// ---------- scene ----------
+function drawScene() {
+  ctx.fillStyle = '#dfe9f5';
+  ctx.fillRect(0, 0, W, H);
+}
+
+let last = performance.now(), time = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt;
+  lampShape(time);
+  drawScene();
+  drawLight();
+  ctx.drawImage(dark, 0, 0);
+  drawWarmth();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+window.PL = { lamp, input };
+</script>
+</body>
+</html>
