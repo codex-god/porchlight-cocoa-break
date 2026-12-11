@@ -838,7 +838,9 @@ function text(str, x, y, size, color, align = 'left', shadow = true, face = 'bod
   // place the left edge on a font-pixel boundary so every glyph lands on the grid
   let lx = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
   lx = Math.round(lx / u) * u; y = Math.round(y);
-  if (shadow) { ctx.fillStyle = 'rgba(10,8,24,0.85)'; ctx.fillText(str, lx + u, y + u); }
+  // the shadow drops straight down: a sideways offset would fill the one-pixel gaps between
+  // letters and fuse pairs like T and I
+  if (shadow) { ctx.fillStyle = 'rgba(10,8,24,0.85)'; ctx.fillText(str, lx, y + u); }
   ctx.fillStyle = color; ctx.fillText(str, lx, y);
 }
 function drawHUD() {
