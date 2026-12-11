@@ -66,6 +66,8 @@ window.addEventListener('keyup', e => { input.keys[e.code] = false; });
 // The cottage sits at the top of the field; its window looks out over the snow.
 const lamp = { x: 480, y: 118, angle: Math.PI / 2, len: 200, flick: 0, oil: 100, power: 1, out: false };
 // Burning brighter reaches further and makes travelers bolder, but drinks oil three times as fast.
+// From night 3 the lamp starts part-filled and each homecoming tops it up less, so the
+// oil you spend burning bright really can run out before the Long Night is over.
 const OIL = { burn: 1.15, burnBright: 3.45, perTraveler: 10 };
 const LAMP = { reach: 330, reachBright: 500, half: 0.24, halfBright: 0.40, pool: 62, poolBright: 96 };
 
@@ -464,7 +466,7 @@ function updateTravelers(dt) {
   }
 }
 function onHome(t) {
-  lamp.oil = Math.min(100, lamp.oil + OIL.perTraveler);
+  lamp.oil = Math.min(100, lamp.oil + (NIGHTS[nightIdx].refill || OIL.perTraveler));
   sfx('doorOpen', 0.6, panOf(t.x)); setTimeout(() => { sfx('doorClose', 0.5, panOf(t.x)); sfx('clink', 0.6, 0, 1.1); }, 450);
   game.nightHome++; game.rescued.push(t);
   if (t.yeti) { game.note = 'Even the yeti wanted cocoa.'; game.noteT = 3.5; }
@@ -779,13 +781,13 @@ const NIGHTS = [
   { name: 'Three Lanterns', seed: 23, oil: 100, ice: 1, drift: 1, props: 12, drafts: { min: 9, max: 13 }, squall: false,
     travelers: [['left', 0], ['right', 7], ['bottom', 15]],
     tip: 'When the wind rises, hold W, Up or right-click to shield the flame.' },
-  { name: 'Squall', seed: 37, oil: 100, ice: 2, drift: 1, props: 12, drafts: { min: 8, max: 11 }, squall: true,
+  { name: 'Squall', seed: 37, oil: 72, refill: 6, ice: 2, drift: 1, props: 12, drafts: { min: 8, max: 11 }, squall: true,
     travelers: [['bottom', 0], ['left', 5], ['right', 12]],
     tip: 'Squalls cut your reach. Burning brighter (hold click) drinks oil.' },
-  { name: 'Two Roads', seed: 41, oil: 100, ice: 2, drift: 2, props: 12, drafts: { min: 6, max: 9 }, squall: false,
+  { name: 'Two Roads', seed: 41, oil: 70, refill: 6, ice: 2, drift: 2, props: 12, drafts: { min: 6, max: 9 }, squall: false,
     travelers: [['left', 0], ['right', 0], ['bottom', 16], ['left', 22]],
     tip: 'Two at once, from opposite sides. Take turns.' },
-  { name: 'The Long Night', seed: 59, oil: 100, ice: 2, drift: 2, props: 13, drafts: { min: 4.5, max: 7 }, squall: true,
+  { name: 'The Long Night', seed: 59, oil: 66, refill: 5, ice: 2, drift: 2, props: 13, drafts: { min: 4.5, max: 7 }, squall: true,
     travelers: [['bottom', 0], ['right', 6], ['left', 12], ['bottom', 20], ['yeti', 28]],
     tip: 'A blizzard. Keep the light on.' },
 ];
@@ -858,6 +860,7 @@ function drawIntro() {
   text('Night ' + (nightIdx + 1), W / 2, 300, 40, '#e8dcff', 'center');
   text(N.name, W / 2, 352, 56, '#ffd58a', 'center');
   text(N.tip, W / 2, 400, 24, '#ffffff', 'center');
+  if (N.oil < 100) text('The oil jug is running low: the lamp starts ' + N.oil + '% full', W / 2, 440, 24, '#ffb98a', 'center');
   ctx.restore();
 }
 function drawOver() {
