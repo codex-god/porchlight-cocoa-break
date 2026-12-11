@@ -268,21 +268,67 @@ function drawCottage() {
   for (let x = COTTAGE.x + 5 * T; x < W; x += T) spr('town', x === COTTAGE.x + 5 * T ? 80 : 81, x, 96);
 }
 
-// props scattered over the field (night layouts come later)
-const props = [];
-function makeProps(seed) {
-  props.length = 0;
+// ---------- the field: props and hazards ----------
+// Thin ice (travelers slide and overshoot) and deep drifts (they wade at half speed)
+// are only visible where the lamp is shining.
+const props = [], hazards = [];
+function overlapsHazard(x, y, pad) {
+  return hazards.some(h => x > h.x - pad && x < h.x + h.w + pad && y > h.y - pad && y < h.y + h.h + pad);
+}
+function makeLayout(seed, opt) {
+  props.length = 0; hazards.length = 0;
   const r = rng(seed);
+  const place = (type, cw, ch) => {
+    for (let k = 0; k < 200; k++) {
+      const x = Math.round((60 + r() * (W - 120 - cw * T)) / T) * T, y = Math.round((230 + r() * (H - 260 - ch * T)) / T) * T;
+      if (overlapsHazard(x + cw * T / 2, y + ch * T / 2, (cw + ch) * T * 0.6)) continue;
+      hazards.push({ type, x, y, w: cw * T, h: ch * T, seed: Math.floor(r() * 1e6) });
+      return;
+    }
+  };
+  for (let i = 0; i < (opt.ice || 0); i++) place('ice', 4, 2);
+  for (let i = 0; i < (opt.drift || 0); i++) place('drift', 3, 1 + Math.floor(r() * 2));
   const kinds = [['ski', 6], ['ski', 6], ['ski', 30], ['ski', 18], ['ski', 7], ['ski', 19], ['ski', 31], ['ski', 81]];
   let tries = 0;
-  while (props.length < 16 && tries++ < 500) {
-    const x = 30 + r() * (W - 60), y = 200 + r() * (H - 230);
-    if (Math.hypot(x - lamp.x, y - lamp.y) < 140) continue;
-    if (props.some(p => Math.hypot(p.x - x, p.y - y) < 70)) continue;
+  while (props.length < (opt.props || 14) && tries++ < 800) {
+    const x = 30 + r() * (W - 60), y = 210 + r() * (H - 240);
+    if (Math.hypot(x - COTTAGE.door.x, y - COTTAGE.door.y) < 150) continue;
+    if (overlapsHazard(x, y, 30)) continue;
+    if (props.some(p => Math.hypot(p.x - x, p.y - y) < 72)) continue;
     const [sheet, id] = kinds[Math.floor(r() * kinds.length)];
     props.push({ x, y, sheet, id, r: 16 });
   }
-  props.sort((a, b) => a.y - b.y);
+}
+function hazardAt(x, y) {
+  for (const h of hazards) {
+    if (h.type === 'ice') {
+      const ex = (x - (h.x + h.w / 2)) / (h.w / 2 - 10), ey = (y - (h.y + h.h / 2)) / (h.h / 2 - 8);
+      if (ex * ex + ey * ey < 1) return 'ice';
+    } else if (x > h.x + 4 && x < h.x + h.w - 4 && y > h.y + 4 && y < h.y + h.h - 4) return h.type;
+  }
+  return null;
+}
+function drawHazards() {
+  for (const h of hazards) {
+    const cw = h.w / T, ch = h.h / T;
+    if (h.type === 'ice') {
+      // a frozen pond: the rounded packed-snow blob from Tiny Ski
+      const POND = [[60, 61, 64, 65], [72, 73, 76, 77]];
+      for (let j = 0; j < 2; j++) for (let i = 0; i < 4; i++) spr('ski', POND[j][i], h.x + i * T, h.y + j * T);
+      // a few hairline cracks so it reads as thin ice
+      ctx.save(); ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 2;
+      const r = rng(h.seed); ctx.beginPath();
+      for (let c = 0; c < 3; c++) {
+        let x = h.x + 40 + r() * (h.w - 80), y = h.y + 30 + r() * (h.h - 60); ctx.moveTo(x, y);
+        for (let k = 0; k < 3; k++) { x += (r() - 0.5) * 26; y += (r() - 0.5) * 20; ctx.lineTo(x, y); }
+      }
+      ctx.stroke(); ctx.restore();
+    } else {
+      // a deep drift: heaped snow mounds
+      const r = rng(h.seed);
+      for (let k = 0; k < cw * ch * 4; k++) spr('ski', 95, h.x - 8 + r() * (h.w - T + 16), h.y - 8 + r() * (h.h - T * 0.6), 3 + r() * 1.5);
+    }
+  }
 }
 
 // ---------- travelers ----------
@@ -342,11 +388,16 @@ function updateTravelers(dt) {
       tx = t.x + Math.cos(t.wander) * 50; ty = t.y + Math.sin(t.wander) * 50;
       speed = WANDER;
     }
+    const hz = hazardAt(t.x, t.y);
+    t.on = hz;
+    if (hz === 'drift') speed *= 0.45;
     let dx = tx - t.x, dy = ty - t.y; const d = Math.hypot(dx, dy) || 1;
-    const arrive = Math.min(1, d / 26);
+    const arrive = hz === 'ice' ? 1 : Math.min(1, d / 26);
     const dvx = dx / d * speed * arrive, dvy = dy / d * speed * arrive;
-    const grip = Math.min(1, dt * 6);
+    // on ice they barely steer: momentum carries them past where you meant
+    const grip = Math.min(1, dt * (hz === 'ice' ? 0.7 : 6));
     t.vx += (dvx - t.vx) * grip; t.vy += (dvy - t.vy) * grip;
+    if (hz === 'ice' && Math.hypot(t.vx, t.vy) < 30 && t.state === 'follow') { t.vx *= 1.02; t.vy *= 1.02; }
     t.x += t.vx * dt; t.y += t.vy * dt;
     // bump around props and each other
     for (const p of props) {
@@ -374,7 +425,11 @@ function drawTravelers() {
     const bob = t.state === 'enter' ? -Math.sin(t.hop * Math.PI) * 14 : 0;
     const sc = t.state === 'enter' ? S * (1 - t.hop * 0.4) : S;
     const sz = 16 * sc;
-    spr('ski', frame, t.x - sz / 2, t.y - sz + 6 + bob, sc, t.face < 0);
+    if (t.on === 'drift') {
+      // wading: only the top of them shows above the snow
+      ctx.save(); ctx.beginPath(); ctx.rect(t.x - sz, t.y - sz - 20, sz * 2, sz + 8); ctx.clip();
+      spr('ski', frame, t.x - sz / 2, t.y - sz + 14 + bob, sc, t.face < 0); ctx.restore();
+    } else spr('ski', frame, t.x - sz / 2, t.y - sz + 6 + bob, sc, t.face < 0);
   }
 }
 function drawBubbles() {
@@ -391,6 +446,7 @@ function drawBubbles() {
 function drawScene() {
   if (!groundBaked) { ctx.fillStyle = '#dfe9f5'; ctx.fillRect(0, 0, W, H); return; }
   ctx.drawImage(ground, 0, 0);
+  drawHazards();
   // props and travelers sorted together so nobody walks "over" a tree
   const list = props.map(p => ({ y: p.y, f: () => spr(p.sheet, p.id, p.x - T / 2, p.y - T + 8) }));
   drawCottage();
@@ -471,7 +527,7 @@ function drawHUD() {
 let last = performance.now(), time = 0;
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt;
-  if (!groundBaked && loaded === 3) { bakeGround(); makeProps(3); spawnTraveler('left'); spawnTraveler('bottom'); spawnTraveler('right'); draft.cfg = { min: 6, max: 9 }; }
+  if (!groundBaked && loaded === 3) { bakeGround(); makeLayout(3, { ice: 2, drift: 2, props: 12 }); spawnTraveler('left'); spawnTraveler('bottom'); spawnTraveler('right'); draft.cfg = { min: 6, max: 9 }; }
   updateDrafts(dt);
   lampShape(time, dt);
   updateTravelers(dt);
