@@ -34,7 +34,7 @@ function fit() {
 window.addEventListener('resize', fit); fit();
 
 // ---------- input ----------
-const input = { mx: W / 2, my: H / 2 - 120, bright: false, shield: false, keys: {} };
+const input = { mx: W / 2, my: H / 2 + 80, bright: false, shield: false, keys: {} };
 function toCanvas(e) {
   const r = cv.getBoundingClientRect();
   return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height];
@@ -55,7 +55,8 @@ window.addEventListener('keydown', e => {
 window.addEventListener('keyup', e => { input.keys[e.code] = false; });
 
 // ---------- the lamp ----------
-const lamp = { x: W / 2, y: H - 72, angle: -Math.PI / 2, len: 200, flick: 0 };
+// The cottage sits at the top of the field; its window looks out over the snow.
+const lamp = { x: 480, y: 118, angle: Math.PI / 2, len: 200, flick: 0 };
 const LAMP = { reach: 330, reachBright: 500, half: 0.24, halfBright: 0.40, pool: 62, poolBright: 96 };
 
 function lampShape(t) {
@@ -63,7 +64,7 @@ function lampShape(t) {
   const k = bright ? 1 : 0;
   lamp.bright = bright;
   const dx = input.mx - lamp.x, dy = input.my - lamp.y;
-  lamp.angle = Math.atan2(Math.min(dy, -10), dx);
+  lamp.angle = Math.atan2(Math.max(dy, 10), dx);
   const reach = LAMP.reach + (LAMP.reachBright - LAMP.reach) * k;
   lamp.len = Math.max(90, Math.min(Math.hypot(dx, dy), reach));
   lamp.half = LAMP.half + (LAMP.halfBright - LAMP.half) * k;
@@ -111,35 +112,122 @@ function drawLight() {
   dctx.beginPath(); dctx.arc(lamp.x, lamp.y, 110 * f, 0, Math.PI * 2); dctx.fill();
 }
 
+// One path for the whole lit area (cone + pool + window glow); filled once so overlaps don't double up.
+function lightPath(c, glow) {
+  c.beginPath();
+  c.moveTo(lamp.x, lamp.y);
+  c.arc(lamp.x, lamp.y, lamp.len + lamp.pool * 0.4, lamp.angle - lamp.half, lamp.angle + lamp.half);
+  c.closePath();
+  c.moveTo(lamp.sx + lamp.pool, lamp.sy);
+  c.arc(lamp.sx, lamp.sy, lamp.pool, 0, Math.PI * 2);
+  if (glow) { c.moveTo(lamp.x + glow, lamp.y); c.arc(lamp.x, lamp.y, glow, 0, Math.PI * 2); }
+}
+
 function drawWarmth() {
   // a warm tint laid over whatever the lamp touches
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   const g = ctx.createRadialGradient(lamp.x, lamp.y, 0, lamp.x, lamp.y, lamp.len + lamp.pool);
-  g.addColorStop(0, 'rgba(255,170,80,0.28)');
-  g.addColorStop(1, 'rgba(255,140,60,0)');
+  g.addColorStop(0, 'rgba(255,150,60,0.16)');
+  g.addColorStop(1, 'rgba(255,120,40,0)');
   ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.moveTo(lamp.x, lamp.y);
-  ctx.arc(lamp.x, lamp.y, lamp.len + lamp.pool * 0.4, lamp.angle - lamp.half, lamp.angle + lamp.half);
-  ctx.closePath(); ctx.fill();
-  ctx.beginPath(); ctx.arc(lamp.sx, lamp.sy, lamp.pool, 0, Math.PI * 2); ctx.fill();
+  lightPath(ctx, 0); ctx.fill();
   ctx.restore();
 }
 
-// ---------- scene ----------
+// ---------- sprites (Kenney CC0 tilemaps) ----------
+const SHEETS = {
+  ski:  { src: 'assets/kenney/tiny-ski.png',  t: 16, cols: 12 },
+  town: { src: 'assets/kenney/tiny-town.png', t: 16, cols: 12 },
+  food: { src: 'assets/kenney/food.png',      t: 18, cols: 16 },
+};
+let loaded = 0;
+for (const k in SHEETS) {
+  const im = new Image();
+  im.onload = () => { loaded++; };
+  im.src = SHEETS[k].src;
+  SHEETS[k].img = im;
+}
+const S = 3, T = 48; // pixel scale and on-screen tile size
+function spr(sheet, id, x, y, scale = S, flip = false) {
+  const sh = SHEETS[sheet], t = sh.t;
+  const sx = (id % sh.cols) * t, sy = Math.floor(id / sh.cols) * t;
+  if (flip) {
+    ctx.save(); ctx.translate(x + t * scale, y); ctx.scale(-1, 1);
+    ctx.drawImage(sh.img, sx, sy, t, t, 0, 0, t * scale, t * scale);
+    ctx.restore();
+  } else ctx.drawImage(sh.img, sx, sy, t, t, Math.round(x), Math.round(y), t * scale, t * scale);
+}
+
+// deterministic pseudo-random for layouts
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+// snow ground: plain tiles with a scatter of sprinkled ones, baked once
+const ground = document.createElement('canvas'); ground.width = W; ground.height = H;
+let groundBaked = false;
+function bakeGround() {
+  const g = ground.getContext('2d'); g.imageSmoothingEnabled = false;
+  const r = rng(7), sh = SHEETS.ski;
+  for (let ty = 0; ty < Math.ceil(H / T); ty++) for (let tx = 0; tx < W / T; tx++) {
+    const v = r(); const id = v < 0.8 ? 0 : 5;
+    g.drawImage(sh.img, (id % 12) * 16, Math.floor(id / 12) * 16, 16, 16, tx * T, ty * T, T, T);
+  }
+  groundBaked = true;
+}
+
+// the cottage: Tiny Town roof and wall tiles, window in the middle, door beside it
+const COTTAGE = { x: 360, y: 0, door: { x: 552, y: 150 } };
+const COTTAGE_TILES = [
+  [52, 53, 53, 53, 54],
+  [64, 65, 65, 65, 66],
+  [72, 72, 84, 86, 72],
+];
+function drawCottage() {
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 5; c++) spr('town', COTTAGE_TILES[r][c], COTTAGE.x + c * T, COTTAGE.y + r * T);
+  // fence running along the yard either side of the cottage
+  for (let x = 0; x < COTTAGE.x; x += T) spr('town', x === COTTAGE.x - T ? 82 : 81, x, 96);
+  for (let x = COTTAGE.x + 5 * T; x < W; x += T) spr('town', x === COTTAGE.x + 5 * T ? 80 : 81, x, 96);
+}
+
+// props scattered over the field (night layouts come later)
+const props = [];
+function makeProps(seed) {
+  props.length = 0;
+  const r = rng(seed);
+  const kinds = [['ski', 6], ['ski', 6], ['ski', 30], ['ski', 18], ['ski', 7], ['ski', 19], ['ski', 31], ['ski', 81]];
+  let tries = 0;
+  while (props.length < 16 && tries++ < 500) {
+    const x = 30 + r() * (W - 60), y = 200 + r() * (H - 230);
+    if (Math.hypot(x - lamp.x, y - lamp.y) < 140) continue;
+    if (props.some(p => Math.hypot(p.x - x, p.y - y) < 70)) continue;
+    const [sheet, id] = kinds[Math.floor(r() * kinds.length)];
+    props.push({ x, y, sheet, id, r: 16 });
+  }
+  props.sort((a, b) => a.y - b.y);
+}
+
 function drawScene() {
-  ctx.fillStyle = '#dfe9f5';
-  ctx.fillRect(0, 0, W, H);
+  if (!groundBaked) { ctx.fillStyle = '#dfe9f5'; ctx.fillRect(0, 0, W, H); return; }
+  ctx.drawImage(ground, 0, 0);
+  for (const p of props) spr(p.sheet, p.id, p.x - T / 2, p.y - T + 8);
+  drawCottage();
 }
 
 let last = performance.now(), time = 0;
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt;
+  if (!groundBaked && loaded === 3) { bakeGround(); makeProps(3); }
   lampShape(time);
   drawScene();
   drawLight();
-  ctx.drawImage(dark, 0, 0);
+  if (!PL.dbgNoDark) {
+    // lamplight is warm: tint what the beam touches before the darkness goes on
+    ctx.save(); ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = 'rgb(255,212,150)';
+    lightPath(ctx, 110); ctx.fill();
+    ctx.restore();
+    ctx.drawImage(dark, 0, 0);
+  }
   drawWarmth();
   requestAnimationFrame(frame);
 }
