@@ -1,28 +1,8 @@
-	
+All files in this folder are by Kenney (www.kenney.nl) and are released under
+Creative Commons Zero (CC0 1.0): http://creativecommons.org/publicdomain/zero/1.0/
 
-	Tiny Ski (1.0)
+Packs used: Tiny Ski, Tiny Town, Pixel Platformer Food Expansion, Game Icons,
+Kenney Fonts, Impact Sounds, RPG Audio, Interface Sounds, Music Jingles.
 
-	Created/distributed by Kenney (www.kenney.nl)
-	Creation date: 30-03-2023
-
-			------------------------------
-
-	License: (Creative Commons Zero, CC0)
-	http://creativecommons.org/publicdomain/zero/1.0/
-
-	You can use this content for personal, educational, and commercial purposes.
-
-	Support by crediting 'Kenney' or 'www.kenney.nl' (this is not a requirement)
-
-			------------------------------
-
-	• Website : www.kenney.nl
-	• Donate  : www.kenney.nl/donate
-
-	• Patreon : patreon.com/kenney
-	
-	Follow on social media for updates:
-
-	• Twitter:	twitter.com/KenneyNL
-	• Instagram: 	instagram.com/kenney_nl
-	• Mastodon:	mastodon.gamedev.place/@kenney
+You can use this content for personal, educational, and commercial purposes.
+Crediting 'Kenney' or 'www.kenney.nl' is appreciated but not required.

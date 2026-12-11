@@ -1,0 +1,22 @@
+PORCHLIGHT
+A small cozy game for Cocoa Break Jam 2026 (theme: "Leave a Light On").
+
+You are the lamp left on in a cottage window. Lost travelers can only find
+their way home by your beam.
+
+ART (all CC0, by Kenney - www.kenney.nl)
+  Tiny Ski                          - snow, ponds, trees, rocks, travelers, yeti
+  Tiny Town                         - the cottage and the fence
+  Pixel Platformer Food Expansion   - the cocoa mug and the candle
+  Game Icons                        - warning and sound icons
+  Kenney Fonts (Kenney Pixel)       - all text
+
+SOUND (all CC0, by Kenney - www.kenney.nl)
+  Impact Sounds     - footsteps in snow
+  RPG Audio         - door, curtain cloth, creak
+  Interface Sounds  - chimes, clink, match strike, ticks
+  Music Jingles     - pizzicato jingles for nightfall, homecoming and dawn
+
+The wind and the warm pad are synthesised live in the browser with WebAudio.
+
+Kenney's assets are public domain (CC0 1.0); see assets/kenney/LICENSE-kenney.txt.

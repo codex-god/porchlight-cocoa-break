@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Porchlight</title>
+<link rel="icon" type="image/png" href="assets/kenney/icons/mug.png">
 <style>
   @font-face { font-family: 'KPixel'; src: url('assets/kenney/kenney-pixel.ttf'); }
   html, body { margin: 0; height: 100%; background: #07081a; overflow: hidden; }
@@ -755,7 +756,7 @@ function drawHUD() {
 const NIGHTS = [
   { name: 'First Snow', seed: 11, oil: 100, ice: 0, drift: 0, props: 10, drafts: null, squall: false,
     travelers: [['bottom', 1]],
-    tip: 'Aim with the mouse. Lost travelers walk toward where your light lands.' },
+    tip: 'Find the little lantern, shine on it, then lead them to the door.' },
   { name: 'Three Lanterns', seed: 23, oil: 95, ice: 1, drift: 1, props: 12, drafts: { min: 9, max: 13 }, squall: false,
     travelers: [['left', 0], ['right', 7], ['bottom', 15]],
     tip: 'When the wind rises, hold W, Up or right-click to shield the flame.' },
@@ -958,10 +959,26 @@ function drawPaused() {
   text('Paused', W / 2, 305, 48, '#ffd58a', 'center');
   text('P / Esc / click to resume', W / 2, 342, 22, '#ffffff', 'center');
 }
+const CREDIT_LINES = [
+  ['Porchlight', '#ffd58a', 56],
+  ['made for Cocoa Break Jam 2026 - "Leave a Light On"', '#e8dcff', 22],
+  ['', '', 14],
+  ['Art - Kenney (CC0)', '#ffe2b0', 30],
+  ['Tiny Ski, Tiny Town, Pixel Platformer Food Expansion,', '#ffffff', 22],
+  ['Game Icons, Kenney Fonts', '#ffffff', 22],
+  ['', '', 10],
+  ['Sound - Kenney (CC0)', '#ffe2b0', 30],
+  ['Impact Sounds, RPG Audio, Interface Sounds, Music Jingles', '#ffffff', 22],
+  ['Wind and warm pad synthesised live with WebAudio', '#cbbfe0', 22],
+  ['', '', 10],
+  ['www.kenney.nl - thank you, Kenney!', '#ffd58a', 24],
+];
 function drawCredits() {
-  ctx.fillStyle = 'rgba(8,6,20,0.7)'; ctx.fillRect(0, 0, W, H);
-  text('Credits', W / 2, 120, 56, '#ffd58a', 'center');
-  text('Click to go back', W / 2, 600, 22, '#ffe8c0', 'center');
+  ctx.fillStyle = 'rgba(8,6,20,0.78)'; ctx.fillRect(0, 0, W, H);
+  let y = 130;
+  for (const [str, col, size] of CREDIT_LINES) { if (str) text(str, W / 2, y, size, col, 'center'); y += size + 12; }
+  spr('food', 89, W / 2 - 18, y + 4, 2);
+  text('Click to go back', W / 2, 610, 22, '#ffe8c0', 'center');
 }
 requestAnimationFrame(frame);
 window.PL = { audio, lamp, input, travelers, draft, game, NIGHTS, startNight, get home() { return homeCount; }, get night() { return nightIdx; } };
