@@ -104,6 +104,15 @@ function drawLight() {
   g.addColorStop(1, 'rgba(0,0,0,0)');
   dctx.fillStyle = g;
   dctx.beginPath(); dctx.arc(lamp.sx, lamp.sy, P, 0, Math.PI * 2); dctx.fill();
+  // each lost traveler's own little lantern, guttering
+  for (const t of travelers) {
+    if (t.state === 'home') continue;
+    const r = (22 + 10 * t.warmth) * (1 + Math.sin(time * 9 + t.id * 2) * 0.06);
+    const lg = dctx.createRadialGradient(t.x, t.y - 16, 0, t.x, t.y - 16, r);
+    lg.addColorStop(0, 'rgba(0,0,0,' + (0.55 + 0.4 * t.warmth) + ')');
+    lg.addColorStop(1, 'rgba(0,0,0,0)');
+    dctx.fillStyle = lg; dctx.beginPath(); dctx.arc(t.x, t.y - 16, r, 0, Math.PI * 2); dctx.fill();
+  }
   // glow around the window itself
   g = dctx.createRadialGradient(lamp.x, lamp.y, 0, lamp.x, lamp.y, 110 * f);
   g.addColorStop(0, 'rgba(0,0,0,1)');
@@ -132,6 +141,13 @@ function drawWarmth() {
   g.addColorStop(1, 'rgba(255,120,40,0)');
   ctx.fillStyle = g;
   lightPath(ctx, 0); ctx.fill();
+  // travelers' lanterns glow a small warm orange
+  for (const t of travelers) {
+    if (t.state === 'home') continue;
+    const r = 18 + 8 * t.warmth, lg = ctx.createRadialGradient(t.x, t.y - 16, 0, t.x, t.y - 16, r);
+    lg.addColorStop(0, 'rgba(255,170,70,' + (0.35 * t.warmth) + ')'); lg.addColorStop(1, 'rgba(255,120,40,0)');
+    ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(t.x, t.y - 16, r, 0, Math.PI * 2); ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -176,7 +192,7 @@ function bakeGround() {
 }
 
 // the cottage: Tiny Town roof and wall tiles, window in the middle, door beside it
-const COTTAGE = { x: 360, y: 0, door: { x: 552, y: 150 } };
+const COTTAGE = { x: 360, y: 0, door: { x: 528, y: 152 } };
 const COTTAGE_TILES = [
   [52, 53, 53, 53, 54],
   [64, 65, 65, 65, 66],
@@ -206,18 +222,124 @@ function makeProps(seed) {
   props.sort((a, b) => a.y - b.y);
 }
 
+// ---------- travelers ----------
+// Lost travelers carry tiny lanterns that are about to go out. Anyone who can see the
+// lamp's beam walks toward where it lands; near the cottage they head for the door.
+const travelers = [];
+const LOOKS = [[70, 71], [82, 83]];
+let homeCount = 0;
+function spawnTraveler(side, r = Math.random) {
+  let x, y;
+  if (side === 'left') { x = 24; y = 260 + r() * (H - 300); }
+  else if (side === 'right') { x = W - 24; y = 260 + r() * (H - 300); }
+  else { x = 80 + r() * (W - 160); y = H - 20; }
+  const look = LOOKS[travelers.length % LOOKS.length];
+  travelers.push({ x, y, vx: 0, vy: 0, look, state: 'lost', warmth: 1, wander: r() * Math.PI * 2,
+    step: 0, face: x > W / 2 ? -1 : 1, seen: 0, bubble: 0, hop: 0, id: travelers.length });
+}
+
+function litAmount(x, y) {
+  const dx = x - lamp.x, dy = y - lamp.y, d = Math.hypot(dx, dy);
+  if (d < 110) return 1;
+  if (Math.hypot(x - lamp.sx, y - lamp.sy) < lamp.pool) return 1;
+  let da = Math.atan2(dy, dx) - lamp.angle;
+  da = Math.atan2(Math.sin(da), Math.cos(da));
+  if (Math.abs(da) <= lamp.half && d <= lamp.len + lamp.pool * 0.4) return 1;
+  return 0;
+}
+
+const TR_R = 10, WALK = 52, WALK_BRIGHT = 74, WANDER = 11;
+function updateTravelers(dt) {
+  const door = COTTAGE.door;
+  for (const t of travelers) {
+    if (t.state === 'home') continue;
+    if (t.state === 'enter') {
+      t.hop += dt * 3;
+      t.x += (door.x - t.x) * Math.min(1, dt * 6); t.y += (door.y - 18 - t.y) * Math.min(1, dt * 6);
+      if (t.hop >= 1) { t.state = 'home'; homeCount++; onHome(t); }
+      continue;
+    }
+    const lit = litAmount(t.x, t.y);
+    let tx, ty, speed;
+    if (lit) {
+      if (t.state !== 'follow') { t.bubble = 1.2; t.seen++; }
+      t.state = 'follow';
+      t.warmth = Math.min(1, t.warmth + dt * 0.5);
+      const nearDoor = Math.hypot(t.x - door.x, t.y - door.y) < 130;
+      tx = nearDoor ? door.x : lamp.sx; ty = nearDoor ? door.y : lamp.sy;
+      speed = lamp.bright ? WALK_BRIGHT : WALK;
+    } else {
+      if (t.state === 'follow') t.bubble = -1.2; // a little "?" when the light slips away
+      t.state = 'lost';
+      t.warmth = Math.max(0.25, t.warmth - dt * 0.04);
+      t.wander += (Math.random() - 0.5) * dt * 3;
+      // drift back toward the middle of the field rather than off the edge
+      if (t.x < 40 || t.x > W - 40 || t.y > H - 30 || t.y < 190) t.wander = Math.atan2(380 - t.y, W / 2 - t.x);
+      tx = t.x + Math.cos(t.wander) * 50; ty = t.y + Math.sin(t.wander) * 50;
+      speed = WANDER;
+    }
+    let dx = tx - t.x, dy = ty - t.y; const d = Math.hypot(dx, dy) || 1;
+    const arrive = Math.min(1, d / 26);
+    const dvx = dx / d * speed * arrive, dvy = dy / d * speed * arrive;
+    const grip = Math.min(1, dt * 6);
+    t.vx += (dvx - t.vx) * grip; t.vy += (dvy - t.vy) * grip;
+    t.x += t.vx * dt; t.y += t.vy * dt;
+    // bump around props and each other
+    for (const p of props) {
+      const ex = t.x - p.x, ey = t.y - p.y, ed = Math.hypot(ex, ey), m = p.r + TR_R;
+      if (ed < m && ed > 0) { t.x = p.x + ex / ed * m; t.y = p.y + ey / ed * m; }
+    }
+    for (const o of travelers) {
+      if (o === t || o.state === 'home' || o.state === 'enter') continue;
+      const ex = t.x - o.x, ey = t.y - o.y, ed = Math.hypot(ex, ey);
+      if (ed < 22 && ed > 0) { t.x += ex / ed * (22 - ed) * 0.5; t.y += ey / ed * (22 - ed) * 0.5; }
+    }
+    t.x = Math.max(16, Math.min(W - 16, t.x)); t.y = Math.max(160, Math.min(H - 12, t.y));
+    const sp = Math.hypot(t.vx, t.vy);
+    if (sp > 4) { t.step += dt * sp * 0.12; if (Math.abs(t.vx) > 3) t.face = t.vx < 0 ? -1 : 1; }
+    if (t.bubble > 0) t.bubble = Math.max(0, t.bubble - dt); else if (t.bubble < 0) t.bubble = Math.min(0, t.bubble + dt);
+    if (Math.hypot(t.x - door.x, t.y - door.y) < 26 && lit) { t.state = 'enter'; t.hop = 0; }
+  }
+}
+function onHome(t) { /* filled in by later systems */ }
+
+function drawTravelers() {
+  for (const t of travelers) {
+    if (t.state === 'home') continue;
+    const frame = t.look[Math.floor(t.step) % 2];
+    const bob = t.state === 'enter' ? -Math.sin(t.hop * Math.PI) * 14 : 0;
+    const sc = t.state === 'enter' ? S * (1 - t.hop * 0.4) : S;
+    const sz = 16 * sc;
+    spr('ski', frame, t.x - sz / 2, t.y - sz + 6 + bob, sc, t.face < 0);
+  }
+}
+function drawBubbles() {
+  ctx.save(); ctx.font = 'bold 18px monospace'; ctx.textAlign = 'center';
+  for (const t of travelers) {
+    if (t.state === 'home' || !t.bubble) continue;
+    const a = Math.min(1, Math.abs(t.bubble) * 2);
+    ctx.globalAlpha = a; ctx.fillStyle = t.bubble > 0 ? '#ffd27a' : '#cfd8ff';
+    ctx.fillText(t.bubble > 0 ? '!' : '?', t.x, t.y - 50 - (1.2 - Math.abs(t.bubble)) * 8);
+  }
+  ctx.restore();
+}
+
 function drawScene() {
   if (!groundBaked) { ctx.fillStyle = '#dfe9f5'; ctx.fillRect(0, 0, W, H); return; }
   ctx.drawImage(ground, 0, 0);
-  for (const p of props) spr(p.sheet, p.id, p.x - T / 2, p.y - T + 8);
+  // props and travelers sorted together so nobody walks "over" a tree
+  const list = props.map(p => ({ y: p.y, f: () => spr(p.sheet, p.id, p.x - T / 2, p.y - T + 8) }));
   drawCottage();
+  for (const p of list.sort((a, b) => a.y - b.y)) p.f();
+  drawTravelers();
 }
 
 let last = performance.now(), time = 0;
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt;
-  if (!groundBaked && loaded === 3) { bakeGround(); makeProps(3); }
+  if (!groundBaked && loaded === 3) { bakeGround(); makeProps(3); spawnTraveler('left'); spawnTraveler('bottom'); spawnTraveler('right'); }
   lampShape(time);
+  updateTravelers(dt);
   drawScene();
   drawLight();
   if (!PL.dbgNoDark) {
@@ -229,10 +351,11 @@ function frame(now) {
     ctx.drawImage(dark, 0, 0);
   }
   drawWarmth();
+  drawBubbles();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.PL = { lamp, input };
+window.PL = { lamp, input, travelers, get home() { return homeCount; } };
 </script>
 </body>
 </html>
