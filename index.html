@@ -153,7 +153,10 @@ function lampShape(t, dt) {
 // Cut the lamp's light out of the darkness layer.
 function drawLight() {
   dctx.globalCompositeOperation = 'source-over';
-  dctx.fillStyle = 'rgba(7,9,28,' + (0.95 * game.dark) + ')';
+  dctx.clearRect(0, 0, W, H); // start clean each frame, or the dark piles up to fully opaque
+  // not pitch black: a faint cool moonlight keeps the snow field, trees and ponds readable,
+  // while only the lamp's warm beam is bright enough for travelers to follow
+  dctx.fillStyle = 'rgba(8,14,46,' + (0.85 * game.dark) + ')';
   dctx.fillRect(0, 0, W, H);
   dctx.globalCompositeOperation = 'destination-out';
   const f = 1 + lamp.flick * 0.025;
@@ -902,7 +905,7 @@ function frame(now) {
   game.t += dt;
   switch (game.state) {
     case 'title':
-      lamp.out = true; lamp.oil = 100; game.dark = 0.9;
+      lamp.out = true; lamp.oil = 100; game.dark = 1.08; // a calmer, darker field behind the title text
       if (P.KeyC) game.state = 'credits';
       else if (click || P.Enter || P.Space) newGame();
       break;
