@@ -10,7 +10,7 @@
   @font-face { font-family: 'KMini'; src: url('assets/kenney/kenney-mini-square.ttf'); }
   html, body { margin: 0; height: 100%; background: #07081a; overflow: hidden; }
   body { display: flex; align-items: center; justify-content: center; }
-  #game { display: block; image-rendering: pixelated; image-rendering: crisp-edges; cursor: crosshair; outline: none; }
+  #game { touch-action: none; -webkit-user-select: none; user-select: none; display: block; image-rendering: pixelated; image-rendering: crisp-edges; cursor: crosshair; outline: none; }
 </style>
 </head>
 <body>
@@ -37,21 +37,64 @@ function fit() {
 window.addEventListener('resize', fit); fit();
 
 // ---------- input ----------
-const input = { mx: W / 2, my: H / 2 + 80, bright: false, shield: false, keys: {}, pressed: {}, clicked: false };
+const input = { mx: W / 2, my: H / 2 + 80, bright: false, shield: false, keys: {}, pressed: {}, clicked: false, touch: false, touchBright: false };
 function toCanvas(e) {
   const r = cv.getBoundingClientRect();
   return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height];
 }
+// Touch and pen use pointer events. On a touchscreen: drag to aim (the beam stays
+// where you lift), press and hold still to burn brighter, and rest a second finger to shield.
+const touches = new Map();
+const LONG_PRESS = 0.45, DRAG_SLOP = 14;
+function onMute() { return input.mx > MUTE_BTN.x - 6 && input.my > MUTE_BTN.y - 6; }
+// The mouse keeps its own events: pointer events report a second button pressed while the
+// first is held (burn bright + shield) as a move, not a press.
 cv.addEventListener('mousemove', e => { [input.mx, input.my] = toCanvas(e); });
 cv.addEventListener('mousedown', e => {
-  [input.mx, input.my] = toCanvas(e);
-  audioStart();
-  if (e.button === 0 && input.mx > MUTE_BTN.x && input.my > MUTE_BTN.y) { toggleMute(); return; }
+  input.touch = false; [input.mx, input.my] = toCanvas(e);
+  audioStart(); cv.focus();
+  if (e.button === 0 && onMute()) { toggleMute(); return; }
   if (e.button === 0) { input.mouseL = true; input.clicked = true; }
   if (e.button === 2) input.mouseR = true;
-  cv.focus();
 });
 window.addEventListener('mouseup', e => { if (e.button === 0) input.mouseL = false; if (e.button === 2) input.mouseR = false; });
+cv.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse') return;
+  e.preventDefault(); input.touch = true; // also stops the browser's copycat mouse events
+  audioStart(); cv.focus();
+  try { cv.setPointerCapture(e.pointerId); } catch (err) { /* synthetic or already released */ }
+  const [x, y] = toCanvas(e);
+  touches.set(e.pointerId, { x0: x, y0: y, t0: performance.now(), moved: false, inPlay: game.state === 'play' });
+  if (touches.size === 1) {
+    [input.mx, input.my] = [x, y];
+    if (onMute()) { toggleMute(); touches.get(e.pointerId).inPlay = false; return; }
+    input.clicked = true;
+  }
+  input.mouseR = touches.size >= 2;
+});
+cv.addEventListener('pointermove', e => {
+  if (e.pointerType === 'mouse') return;
+  const tc = touches.get(e.pointerId); if (!tc) return;
+  e.preventDefault();
+  if (e.pointerId !== touches.keys().next().value) return; // only the first finger aims
+  const [x, y] = toCanvas(e);
+  if (Math.hypot(x - tc.x0, y - tc.y0) > DRAG_SLOP) tc.moved = true;
+  [input.mx, input.my] = [x, y];
+});
+function touchEnd(e) {
+  if (e.pointerType === 'mouse' || !touches.has(e.pointerId)) return;
+  audioStart(); // a touch only unlocks audio when the finger lifts, so (re)start it here too
+  touches.delete(e.pointerId);
+  input.mouseR = touches.size >= 2;
+  if (!touches.size) input.touchBright = false;
+}
+window.addEventListener('pointerup', touchEnd);
+window.addEventListener('pointercancel', touchEnd);
+// a first finger held still since it touched down turns into "burn brighter" until it lifts
+function updateTouch() {
+  const first = touches.values().next().value;
+  if (first && first.inPlay && !first.moved && touches.size === 1 && (performance.now() - first.t0) / 1000 > LONG_PRESS) input.touchBright = true;
+}
 cv.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('keydown', e => {
   if (!e.repeat) input.pressed[e.code] = true;
@@ -124,7 +167,7 @@ function sputter() {
 }
 
 function lampShape(t, dt) {
-  const bright = !lamp.out && (input.mouseL || input.keys.Space);
+  const bright = !lamp.out && (input.mouseL || input.keys.Space || input.touchBright);
   const k = bright ? 1 : 0;
   lamp.bright = bright;
   if (!lamp.out) {
@@ -629,7 +672,7 @@ function drawDraftUI() {
     ctx.save(); ctx.globalAlpha = 0.6 + 0.4 * Math.sin(time * 18);
     ctx.drawImage(ic, lamp.x - sz / 2, lamp.y - 70 - sz / 2 + 10, sz, sz);
     ctx.restore();
-    text(lamp.shield ? 'shielding...' : 'DRAFT!  hold W / Up / right-click', lamp.x, 200 + Math.sin(k * 30) * 2, 24, lamp.shield ? '#bfe3ff' : '#ffffff', 'center');
+    text(lamp.shield ? 'shielding...' : input.touch ? 'DRAFT!  rest a second finger' : 'DRAFT!  hold W / Up / right-click', lamp.x, 200 + Math.sin(k * 30) * 2, 24, lamp.shield ? '#bfe3ff' : '#ffffff', 'center');
   }
   if (draft.resultT > 0) {
     ctx.save(); ctx.globalAlpha = Math.min(1, draft.resultT * 2);
@@ -823,10 +866,12 @@ const NIGHTS = [
     tip: 'Find the little lantern, shine on it, then lead them to the door.' },
   { name: 'Three Lanterns', seed: 23, oil: 100, ice: 1, drift: 1, props: 12, drafts: { min: 9, max: 13 }, squall: false,
     travelers: [['left', 0], ['right', 7], ['bottom', 15]],
-    tip: 'When the wind rises, hold W, Up or right-click to shield the flame.' },
+    tip: 'When the wind rises, hold W, Up or right-click to shield the flame.',
+    tipTouch: 'When the wind rises, rest a second finger to shield the flame.' },
   { name: 'Squall', seed: 37, oil: 72, refill: 6, ice: 2, drift: 1, props: 12, drafts: { min: 8, max: 11 }, squall: true,
     travelers: [['bottom', 0], ['left', 5], ['right', 12]],
-    tip: 'Squalls cut your reach. Burning brighter (hold click) drinks oil.' },
+    tip: 'Squalls cut your reach. Burning brighter (hold click) drinks oil.',
+    tipTouch: 'Squalls cut your reach. Burning brighter (press and hold) drinks oil.' },
   { name: 'Two Roads', seed: 41, oil: 70, refill: 6, ice: 2, drift: 2, props: 12, drafts: { min: 6, max: 9 }, squall: false,
     travelers: [['left', 0], ['right', 0], ['bottom', 16], ['left', 22]],
     tip: 'Two at once, from opposite sides. Take turns.' },
@@ -835,6 +880,7 @@ const NIGHTS = [
     tip: 'A blizzard. Keep the light on.' },
 ];
 let nightIdx = 0;
+function tipOf(N) { return input.touch && N.tipTouch ? N.tipTouch : N.tip; }
 // state: title | intro | play | over | dawn | credits
 const game = { note: '', noteT: 0, state: 'title', t: 0, dark: 1, squall: 0, nightT: 0, spawned: 0, nightHome: 0, rescued: [],
   overReason: '', paused: false, results: [] };
@@ -887,11 +933,18 @@ function panel(x, y, w, h) {
   ctx.fillStyle = 'rgba(14,10,30,0.82)'; ctx.fillRect(x, y, w, h);
   ctx.strokeStyle = 'rgba(255,200,120,0.55)'; ctx.lineWidth = 2; ctx.strokeRect(x + 4, y + 4, w - 8, h - 8);
 }
+const TOUCH_FIRST = window.matchMedia && matchMedia('(pointer: coarse)').matches;
 function drawTitle() {
   text('PORCHLIGHT', W / 2, 270, 96, '#ffd58a', 'center', true, 'title');
   text('You are the lamp someone left on.', W / 2, 312, 24, '#e8dcff', 'center');
   const a = 0.6 + 0.4 * Math.sin(time * 3);
-  ctx.save(); ctx.globalAlpha = a; text('Click to light the lamp', W / 2, 404, 40, '#ffffff', 'center'); ctx.restore();
+  ctx.save(); ctx.globalAlpha = a; text(TOUCH_FIRST ? 'Tap to light the lamp' : 'Click to light the lamp', W / 2, 404, 40, '#ffffff', 'center'); ctx.restore();
+  if (TOUCH_FIRST) {
+    text('Drag: aim the beam    Press and hold: burn brighter', W / 2, 468, 24, '#cbbfe0', 'center');
+    text('Rest a second finger: shield the flame from drafts', W / 2, 502, 24, '#cbbfe0', 'center');
+    text('Mouse and keyboard work too', W / 2, 536, 24, '#cbbfe0', 'center');
+    return;
+  }
   text('Mouse: aim the beam    Hold click / Space: burn brighter', W / 2, 468, 24, '#cbbfe0', 'center');
   text('W / Up / right-click: shield the flame from drafts', W / 2, 502, 24, '#cbbfe0', 'center');
   text('P / Esc: pause     M: mute     C: credits', W / 2, 536, 24, '#cbbfe0', 'center');
@@ -902,7 +955,7 @@ function drawIntro() {
   ctx.save(); ctx.globalAlpha = Math.max(0, a);
   text('Night ' + (nightIdx + 1), W / 2, 300, 40, '#e8dcff', 'center');
   text(N.name, W / 2, 352, 56, '#ffd58a', 'center');
-  text(N.tip, W / 2, 400, 24, '#ffffff', 'center');
+  text(tipOf(N), W / 2, 400, 24, '#ffffff', 'center');
   if (N.oil < 100) text('The oil jug is running low: the lamp starts ' + N.oil + '% full', W / 2, 440, 24, '#ffb98a', 'center');
   ctx.restore();
 }
@@ -948,6 +1001,7 @@ const dbg = { speed: 1, noDark: false };
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000) * dbg.speed; last = now; time += dt;
   if (!groundBaked && loaded === 3) { bakeGround(); makeLayout(5, NIGHTS[0]); }
+  updateTouch();
   const click = input.clicked, P = input.pressed; input.clicked = false; input.pressed = {};
   if ((P.KeyP || P.Escape) && (game.state === 'play' || game.state === 'intro')) game.paused = !game.paused;
   if (game.paused) { if (click) game.paused = false; drawPaused(); requestAnimationFrame(frame); return; }
@@ -1020,7 +1074,7 @@ function frame(now) {
       game.noteT -= 1 / 60;
       ctx.save(); ctx.globalAlpha = Math.min(1, game.noteT); text(game.note, W / 2, 250, 24, '#ffe08a', 'center'); ctx.restore();
     }
-    if (tipA > 0) { ctx.save(); ctx.globalAlpha = tipA; text(NIGHTS[nightIdx].tip, W / 2, H - 46, 24, '#fff4dc', 'center'); ctx.restore(); }
+    if (tipA > 0) { ctx.save(); ctx.globalAlpha = tipA; text(tipOf(NIGHTS[nightIdx]), W / 2, H - 46, 24, '#fff4dc', 'center'); ctx.restore(); }
   }
   else if (game.state === 'title') drawTitle();
   else if (game.state === 'intro') { drawHUD(); drawIntro(); }
