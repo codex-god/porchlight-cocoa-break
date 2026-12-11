@@ -770,10 +770,15 @@ function toggleMute() {
   audio.muted = !audio.muted;
   if (audio.master) audio.master.gain.setTargetAtTime(audio.muted ? 0 : 0.9, audio.ctx.currentTime, 0.05);
 }
-const MUTE_BTN = { x: W - 46, y: H - 46, w: 36, h: 36 };
+const MUTE_BTN = { x: W - 48, y: H - 48, w: 36, h: 36 };
 function drawMute() {
   const ic = audio.muted ? ICONS.audioOff : ICONS.audioOn;
-  ctx.save(); ctx.globalAlpha = 0.7; ctx.drawImage(ic, MUTE_BTN.x, MUTE_BTN.y, MUTE_BTN.w, MUTE_BTN.h); ctx.restore();
+  // a dark rounded backing keeps the icon visible on the white snow at dawn
+  const B = MUTE_BTN, p = 5, x = B.x - p, y = B.y - p, w = B.w + p * 2, h = B.h + p * 2, r = 8;
+  ctx.save(); ctx.fillStyle = 'rgba(14,10,30,0.78)';
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); ctx.fill();
+  ctx.globalAlpha = 0.85; ctx.drawImage(ic, B.x, B.y, B.w, B.h); ctx.restore();
 }
 
 // ---------- HUD ----------
