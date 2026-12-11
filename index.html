@@ -35,7 +35,7 @@ function fit() {
 window.addEventListener('resize', fit); fit();
 
 // ---------- input ----------
-const input = { mx: W / 2, my: H / 2 + 80, bright: false, shield: false, keys: {} };
+const input = { mx: W / 2, my: H / 2 + 80, bright: false, shield: false, keys: {}, pressed: {}, clicked: false };
 function toCanvas(e) {
   const r = cv.getBoundingClientRect();
   return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height];
@@ -43,13 +43,14 @@ function toCanvas(e) {
 cv.addEventListener('mousemove', e => { [input.mx, input.my] = toCanvas(e); });
 cv.addEventListener('mousedown', e => {
   [input.mx, input.my] = toCanvas(e);
-  if (e.button === 0) input.mouseL = true;
+  if (e.button === 0) { input.mouseL = true; input.clicked = true; }
   if (e.button === 2) input.mouseR = true;
   cv.focus();
 });
 window.addEventListener('mouseup', e => { if (e.button === 0) input.mouseL = false; if (e.button === 2) input.mouseR = false; });
 cv.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('keydown', e => {
+  if (!e.repeat) input.pressed[e.code] = true;
   input.keys[e.code] = true;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
 });
@@ -59,7 +60,7 @@ window.addEventListener('keyup', e => { input.keys[e.code] = false; });
 // The cottage sits at the top of the field; its window looks out over the snow.
 const lamp = { x: 480, y: 118, angle: Math.PI / 2, len: 200, flick: 0, oil: 100, power: 1, out: false };
 // Burning brighter reaches further and makes travelers bolder, but drinks oil three times as fast.
-const OIL = { burn: 1.0, burnBright: 3.0, perTraveler: 10 };
+const OIL = { burn: 1.3, burnBright: 3.9, perTraveler: 8 };
 const LAMP = { reach: 330, reachBright: 500, half: 0.24, halfBright: 0.40, pool: 62, poolBright: 96 };
 
 // ---------- drafts ----------
@@ -107,7 +108,7 @@ function lampShape(t, dt) {
   lamp.glow = (bright ? 1.25 : 1) * lamp.power * lamp.gutK;
   const dx = input.mx - lamp.x, dy = input.my - lamp.y;
   lamp.angle = Math.atan2(Math.max(dy, 10), dx);
-  const pw = lamp.power * lamp.gutK * (lamp.shield ? 0.72 : 1);
+  const pw = lamp.power * lamp.gutK * (lamp.shield ? 0.72 : 1) * (1 - 0.32 * game.squall);
   const reach = (LAMP.reach + (LAMP.reachBright - LAMP.reach) * k) * pw;
   lamp.len = Math.max(90 * pw, Math.min(Math.hypot(dx, dy), reach));
   lamp.half = (LAMP.half + (LAMP.halfBright - LAMP.half) * k) * (0.3 + 0.7 * pw) * (lamp.shield ? 0.55 : 1);
@@ -121,7 +122,7 @@ function lampShape(t, dt) {
 // Cut the lamp's light out of the darkness layer.
 function drawLight() {
   dctx.globalCompositeOperation = 'source-over';
-  dctx.fillStyle = 'rgba(7,9,28,0.95)';
+  dctx.fillStyle = 'rgba(7,9,28,' + (0.95 * game.dark) + ')';
   dctx.fillRect(0, 0, W, H);
   dctx.globalCompositeOperation = 'destination-out';
   const f = 1 + lamp.flick * 0.025;
@@ -342,8 +343,9 @@ function spawnTraveler(side, r = Math.random) {
   if (side === 'left') { x = 24; y = 260 + r() * (H - 300); }
   else if (side === 'right') { x = W - 24; y = 260 + r() * (H - 300); }
   else { x = 80 + r() * (W - 160); y = H - 20; }
-  const look = LOOKS[travelers.length % LOOKS.length];
-  travelers.push({ x, y, vx: 0, vy: 0, look, state: 'lost', warmth: 1, wander: r() * Math.PI * 2,
+  const look = side === 'yeti' ? [78, 79] : LOOKS[(travelers.length + nightIdx) % LOOKS.length];
+  if (side === 'yeti') { x = W / 2 + (r() - 0.5) * 300; y = H - 20; }
+  travelers.push({ x, y, vx: 0, vy: 0, look, yeti: side === 'yeti', night: nightIdx, state: 'lost', warmth: 1, wander: r() * Math.PI * 2,
     step: 0, face: x > W / 2 ? -1 : 1, seen: 0, bubble: 0, hop: 0, id: travelers.length });
 }
 
@@ -416,7 +418,10 @@ function updateTravelers(dt) {
     if (Math.hypot(t.x - door.x, t.y - door.y) < 26 && lit) { t.state = 'enter'; t.hop = 0; }
   }
 }
-function onHome(t) { lamp.oil = Math.min(100, lamp.oil + OIL.perTraveler); }
+function onHome(t) {
+  lamp.oil = Math.min(100, lamp.oil + OIL.perTraveler);
+  game.nightHome++; game.rescued.push(t);
+}
 
 function drawTravelers() {
   for (const t of travelers) {
@@ -456,10 +461,10 @@ function drawScene() {
 
 // ---------- snow ----------
 const flakes = [];
-for (let i = 0; i < 140; i++) flakes.push({ x: Math.random() * W, y: Math.random() * H, z: 0.4 + Math.random() * 0.9, ph: Math.random() * 6 });
+for (let i = 0; i < 320; i++) flakes.push({ x: Math.random() * W, y: Math.random() * H, z: 0.4 + Math.random() * 0.9, ph: Math.random() * 6 });
 let windX = 0;
 function updateSnow(dt) {
-  let target = Math.sin(time * 0.3) * 12;
+  let target = Math.sin(time * 0.3) * 12 + game.squall * 90 * Math.sin(time * 0.7);
   if (draft.warn > 0) target = draft.dir * 260 * (1 - draft.warn / WARN_TIME);
   if (draft.streak > 0) { target = draft.dir * 320; draft.streak -= dt; }
   windX += (target - windX) * Math.min(1, dt * 3);
@@ -472,7 +477,9 @@ function updateSnow(dt) {
 function drawSnow() {
   ctx.save();
   const streak = Math.abs(windX) > 120;
-  for (const f of flakes) {
+  const n = Math.floor(140 + 180 * game.squall);
+  for (let i = 0; i < n; i++) {
+    const f = flakes[i];
     const lit = litAmount(f.x, f.y);
     ctx.fillStyle = lit ? 'rgba(255,236,200,' + (0.6 + 0.4 * f.z) + ')' : 'rgba(200,215,255,' + (0.25 + 0.35 * f.z) + ')';
     const sz = Math.max(1, Math.round(f.z * 2.4));
@@ -521,20 +528,171 @@ function drawHUD() {
   text(lamp.bright ? 'OIL  - burning bright' : 'OIL', bx, by + bh + 20, 20, lamp.bright ? '#ffd27a' : '#d9cbb8');
   // travelers home
   spr('food', 89, W - 160, 8, 2);
-  text(homeCount + ' home', W - 118, 38, 28, '#ffe2b0');
+  const N = NIGHTS[nightIdx];
+  text(game.nightHome + ' / ' + N.travelers.length + ' home', W - 118, 38, 28, '#ffe2b0');
+  text('Night ' + (nightIdx + 1) + ' - ' + N.name, W / 2, H - 14, 22, 'rgba(230,220,255,0.55)', 'center');
+}
+
+// ---------- nights ----------
+const NIGHTS = [
+  { name: 'First Snow', seed: 11, oil: 100, ice: 0, drift: 0, props: 10, drafts: null, squall: false,
+    travelers: [['bottom', 1]],
+    tip: 'Aim with the mouse. Lost travelers walk toward where your light lands.' },
+  { name: 'Three Lanterns', seed: 23, oil: 95, ice: 1, drift: 1, props: 12, drafts: { min: 9, max: 13 }, squall: false,
+    travelers: [['left', 0], ['right', 7], ['bottom', 15]],
+    tip: 'When the wind rises, hold W, Up or right-click to shield the flame.' },
+  { name: 'Squall', seed: 37, oil: 95, ice: 2, drift: 1, props: 12, drafts: { min: 8, max: 11 }, squall: true,
+    travelers: [['bottom', 0], ['left', 5], ['right', 12]],
+    tip: 'Squalls shorten your reach. Hold click or Space to burn brighter - it drinks oil.' },
+  { name: 'Two Roads', seed: 41, oil: 90, ice: 2, drift: 2, props: 12, drafts: { min: 6, max: 9 }, squall: false,
+    travelers: [['left', 0], ['right', 0], ['bottom', 16], ['left', 22]],
+    tip: 'Two at once, from opposite sides. Take turns.' },
+  { name: 'The Long Night', seed: 59, oil: 100, ice: 2, drift: 2, props: 13, drafts: { min: 4.5, max: 7 }, squall: true,
+    travelers: [['bottom', 0], ['right', 6], ['left', 12], ['bottom', 20], ['yeti', 28]],
+    tip: 'A blizzard. Keep the light on.' },
+];
+let nightIdx = 0;
+// state: title | intro | play | over | dawn | credits
+const game = { state: 'title', t: 0, dark: 1, squall: 0, nightT: 0, spawned: 0, nightHome: 0, rescued: [],
+  overReason: '', paused: false, results: [] };
+
+function startNight(i) {
+  nightIdx = i;
+  const N = NIGHTS[i];
+  travelers.length = 0;
+  makeLayout(N.seed, N);
+  lamp.oil = N.oil; lamp.out = false;
+  draft.cfg = null; draft.warn = 0; draft.gutter = 0; draft.timer = 5;
+  game.nightT = 0; game.spawned = 0; game.nightHome = 0; game.squall = 0;
+  game.state = 'intro'; game.t = 0;
+  onNightStart(i);
+}
+function onNightStart(i) {} function onNightOver(ok) {} function onDawn() {}
+
+function updatePlay(dt) {
+  const N = NIGHTS[nightIdx];
+  game.nightT += dt;
+  while (game.spawned < N.travelers.length && game.nightT >= N.travelers[game.spawned][1]) {
+    spawnTraveler(N.travelers[game.spawned][0]); game.spawned++;
+  }
+  draft.cfg = N.drafts;
+  // squalls roll through: 6 s of heavy snow every 15 s or so
+  const sq = N.squall ? (Math.sin(game.nightT * 0.42 - 1.2) > 0.35 ? 1 : 0) : 0;
+  game.squall += (sq - game.squall) * Math.min(1, dt * 1.2);
+  if (game.spawned === N.travelers.length && game.nightHome === N.travelers.length) endNight(true);
+  else if (lamp.out && lamp.power < 0.08) endNight(false);
+}
+function endNight(ok) {
+  game.state = 'over'; game.t = 0; game.overOk = ok;
+  game.results[nightIdx] = { home: game.nightHome, of: NIGHTS[nightIdx].travelers.length, oil: Math.round(lamp.oil) };
+  draft.cfg = null; draft.warn = 0;
+  onNightOver(ok);
+}
+function advance() {
+  if (nightIdx + 1 < NIGHTS.length) startNight(nightIdx + 1);
+  else { game.state = 'dawn'; game.t = 0; travelers.length = 0; onDawn(); }
+}
+function newGame() {
+  game.rescued = []; game.results = []; homeCount = 0;
+  startNight(0);
+}
+
+// ---------- screens ----------
+function panel(x, y, w, h) {
+  ctx.fillStyle = 'rgba(14,10,30,0.82)'; ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = 'rgba(255,200,120,0.55)'; ctx.lineWidth = 2; ctx.strokeRect(x + 4, y + 4, w - 8, h - 8);
+}
+function drawTitle() {
+  text('PORCHLIGHT', W / 2, 270, 96, '#ffd58a', 'center');
+  text('You are the lamp someone left on.', W / 2, 312, 30, '#e8dcff', 'center');
+  const a = 0.6 + 0.4 * Math.sin(time * 3);
+  ctx.save(); ctx.globalAlpha = a; text('Click to light the lamp', W / 2, 400, 34, '#ffffff', 'center'); ctx.restore();
+  text('Mouse: aim the beam    Hold click / Space: burn brighter', W / 2, 470, 22, '#cbbfe0', 'center');
+  text('W / Up / right-click: shield the flame from drafts', W / 2, 498, 22, '#cbbfe0', 'center');
+  text('P / Esc: pause     M: mute     C: credits', W / 2, 526, 22, '#cbbfe0', 'center');
+}
+function drawIntro() {
+  const N = NIGHTS[nightIdx];
+  const a = Math.min(1, game.t * 2, (3.2 - game.t) * 2);
+  ctx.save(); ctx.globalAlpha = Math.max(0, a);
+  text('Night ' + (nightIdx + 1), W / 2, 300, 40, '#e8dcff', 'center');
+  text(N.name, W / 2, 352, 64, '#ffd58a', 'center');
+  text(N.tip, W / 2, 400, 24, '#ffffff', 'center');
+  ctx.restore();
+}
+function drawOver() {
+  const R = game.results[nightIdx], N = NIGHTS[nightIdx];
+  const a = Math.min(1, game.t * 2);
+  ctx.save(); ctx.globalAlpha = a;
+  panel(250, 200, 460, 230);
+  text(game.overOk ? 'Everyone is home.' : 'The lamp burned low.', W / 2, 252, 40, '#ffd58a', 'center');
+  text(R.home + ' of ' + R.of + ' travelers came in from the cold', W / 2, 292, 24, '#ffffff', 'center');
+  if (!game.overOk && R.home < R.of) text('The others sheltered in the old barn till morning.', W / 2, 320, 20, '#cbbfe0', 'center');
+  for (let i = 0; i < R.home; i++) spr('food', 89, W / 2 - R.home * 22 + i * 44, 330, 2);
+  if (game.t > 0.8) text(nightIdx + 1 < NIGHTS.length ? 'Click for the next night' : 'Click to see the dawn', W / 2, 408, 24, '#ffe8c0', 'center');
+  ctx.restore();
+}
+function drawDawn() {
+  const total = game.results.reduce((a, r) => a + (r ? r.home : 0), 0);
+  const all = NIGHTS.reduce((a, n) => a + n.travelers.length, 0);
+  // the rescued gather in the yard, mugs in hand
+  const list = game.rescued;
+  const per = Math.min(list.length, 9), rows = Math.ceil(list.length / 9);
+  list.forEach((t, i) => {
+    const row = Math.floor(i / 9), col = i % 9, n = Math.min(9, list.length - row * 9);
+    const x = W / 2 - (n - 1) * 34 + col * 68, y = 230 + row * 78;
+    const hop = Math.max(0, Math.sin(time * 3 + i)) * 4;
+    spr('ski', t.look[0], x - 24, y - 40 - hop, 3, i % 2 === 1);
+    spr('food', 89, x + 4, y - 66 - hop, 1.6);
+  });
+  const a = Math.min(1, Math.max(0, (game.t - 2.5) * 1.2));
+  ctx.save(); ctx.globalAlpha = a;
+  panel(230, 400, 500, 200);
+  text('Dawn.', W / 2, 446, 48, '#ffd58a', 'center');
+  text('Lights left on: ' + NIGHTS.length + ' nights', W / 2, 482, 26, '#ffffff', 'center');
+  text('Travelers home: ' + total + ' of ' + all, W / 2, 512, 26, '#ffffff', 'center');
+  if (game.t > 4) text('Click to play again    C: credits', W / 2, 560, 22, '#ffe8c0', 'center');
+  ctx.restore();
 }
 
 let last = performance.now(), time = 0;
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt;
-  if (!groundBaked && loaded === 3) { bakeGround(); makeLayout(3, { ice: 2, drift: 2, props: 12 }); spawnTraveler('left'); spawnTraveler('bottom'); spawnTraveler('right'); draft.cfg = { min: 6, max: 9 }; }
-  updateDrafts(dt);
+  const dt = Math.min(0.05, (now - last) / 1000) * (window.PL && PL.speed || 1); last = now; time += dt;
+  if (!groundBaked && loaded === 3) { bakeGround(); makeLayout(5, NIGHTS[0]); }
+  const click = input.clicked, P = input.pressed; input.clicked = false; input.pressed = {};
+  if ((P.KeyP || P.Escape) && (game.state === 'play' || game.state === 'intro')) game.paused = !game.paused;
+  if (game.paused) { if (click) game.paused = false; drawPaused(); requestAnimationFrame(frame); return; }
+  game.t += dt;
+  switch (game.state) {
+    case 'title':
+      lamp.out = true; lamp.oil = 100;
+      if (P.KeyC) game.state = 'credits';
+      else if (click || P.Enter || P.Space) newGame();
+      break;
+    case 'intro':
+      if (game.t > 3.2 || (game.t > 0.6 && (click || P.Enter))) { game.state = 'play'; game.t = 0; input.mouseL = false; }
+      break;
+    case 'play': updatePlay(dt); break;
+    case 'over':
+      if (game.t > 0.8 && (click || P.Enter || P.Space)) { input.mouseL = false; advance(); }
+      break;
+    case 'dawn':
+      lamp.out = true;
+      game.dark = Math.max(0, 1 - game.t / 4);
+      if (game.t > 4 && (click || P.Enter)) { game.dark = 1; newGame(); }
+      else if (game.t > 4 && P.KeyC) game.state = 'credits';
+      break;
+    case 'credits':
+      if (click || P.Enter || P.Escape || P.KeyC) { game.state = 'title'; game.dark = 1; }
+      break;
+  }
+  if (game.state === 'play' || game.state === 'intro') updateDrafts(dt);
   lampShape(time, dt);
-  updateTravelers(dt);
+  if (game.state === 'play' || game.state === 'over') updateTravelers(dt);
   updateSnow(dt);
   drawScene();
   drawLight();
-  if (!PL.dbgNoDark) {
+  if (!PL.dbgNoDark && game.dark > 0) {
     // lamplight is warm: tint what the beam touches before the darkness goes on
     ctx.save(); ctx.globalCompositeOperation = 'multiply';
     ctx.fillStyle = 'rgb(255,212,150)';
@@ -542,15 +700,35 @@ function frame(now) {
     ctx.restore();
     ctx.drawImage(dark, 0, 0);
   }
+  if (game.state === 'dawn') {
+    // dawn: a rosy wash comes up over the snow
+    ctx.save(); ctx.globalCompositeOperation = 'soft-light';
+    ctx.fillStyle = 'rgba(255,170,140,' + Math.min(0.6, game.t / 6) + ')'; ctx.fillRect(0, 0, W, H); ctx.restore();
+  }
   drawWarmth();
   drawSnow();
   drawBubbles();
-  drawDraftUI();
-  drawHUD();
+  if (game.state === 'play') { drawDraftUI(); drawHUD(); }
+  else if (game.state === 'title') drawTitle();
+  else if (game.state === 'intro') { drawHUD(); drawIntro(); }
+  else if (game.state === 'over') { drawHUD(); drawOver(); }
+  else if (game.state === 'dawn') drawDawn();
+  else if (game.state === 'credits') drawCredits();
   requestAnimationFrame(frame);
 }
+function drawPaused() {
+  ctx.fillStyle = 'rgba(8,6,20,0.06)'; ctx.fillRect(0, 0, W, H);
+  panel(330, 250, 300, 120);
+  text('Paused', W / 2, 305, 48, '#ffd58a', 'center');
+  text('P / Esc / click to resume', W / 2, 342, 22, '#ffffff', 'center');
+}
+function drawCredits() {
+  ctx.fillStyle = 'rgba(8,6,20,0.7)'; ctx.fillRect(0, 0, W, H);
+  text('Credits', W / 2, 120, 56, '#ffd58a', 'center');
+  text('Click to go back', W / 2, 600, 22, '#ffe8c0', 'center');
+}
 requestAnimationFrame(frame);
-window.PL = { lamp, input, travelers, draft, get home() { return homeCount; } };
+window.PL = { lamp, input, travelers, draft, game, NIGHTS, startNight, get home() { return homeCount; }, get night() { return nightIdx; } };
 </script>
 </body>
 </html>
