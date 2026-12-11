@@ -43,6 +43,8 @@ function toCanvas(e) {
 cv.addEventListener('mousemove', e => { [input.mx, input.my] = toCanvas(e); });
 cv.addEventListener('mousedown', e => {
   [input.mx, input.my] = toCanvas(e);
+  audioStart();
+  if (e.button === 0 && input.mx > MUTE_BTN.x && input.my > MUTE_BTN.y) { toggleMute(); return; }
   if (e.button === 0) { input.mouseL = true; input.clicked = true; }
   if (e.button === 2) input.mouseR = true;
   cv.focus();
@@ -51,6 +53,8 @@ window.addEventListener('mouseup', e => { if (e.button === 0) input.mouseL = fal
 cv.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('keydown', e => {
   if (!e.repeat) input.pressed[e.code] = true;
+  audioStart();
+  if (e.code === 'KeyM' && !e.repeat) toggleMute();
   input.keys[e.code] = true;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
 });
@@ -89,7 +93,31 @@ function updateDrafts(dt) {
   draft.timer -= dt;
   if (draft.timer <= 0) { draft.warn = WARN_TIME; draft.dir = Math.random() < 0.5 ? -1 : 1; onDraftWarn(); }
 }
-function onShielded() {} function onGutter() {} function onDraftWarn() {}
+function onShielded() { sfx('steady', 0.5); }
+function onGutter() { sfx('creak', 0.5); sputter(); }
+function onDraftWarn() { sfx('cloth', 0.7, draft.dir * 0.6); whoosh(draft.dir); }
+// a rising gust: noise swept through a band-pass, panned to the side it comes from
+function whoosh(dir) {
+  const a = audio.ctx; if (!a || a.state !== 'running') return;
+  const src = a.createBufferSource(); src.buffer = noiseBuffer(a, 2);
+  const f = a.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.2;
+  const g = a.createGain(), t = a.currentTime;
+  f.frequency.setValueAtTime(300, t); f.frequency.exponentialRampToValueAtTime(1600, t + WARN_TIME); f.frequency.exponentialRampToValueAtTime(400, t + WARN_TIME + 0.6);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.9, t + WARN_TIME); g.gain.exponentialRampToValueAtTime(0.0001, t + WARN_TIME + 0.7);
+  let node = g;
+  if (a.createStereoPanner) { const p = a.createStereoPanner(); p.pan.setValueAtTime(-dir * 0.8, t); p.pan.linearRampToValueAtTime(dir * 0.8, t + WARN_TIME + 0.5); g.connect(p); node = p; }
+  src.connect(f); f.connect(g); node.connect(audio.master); src.start(t); src.stop(t + 2);
+}
+// the flame sputtering: short crackles
+function sputter() {
+  const a = audio.ctx; if (!a || a.state !== 'running') return;
+  for (let i = 0; i < 7; i++) {
+    const t = a.currentTime + i * 0.13 + Math.random() * 0.05, src = a.createBufferSource(); src.buffer = noiseBuffer(a, 0.1);
+    const f = a.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 1500;
+    const g = a.createGain(); g.gain.setValueAtTime(0.35, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+    src.connect(f); f.connect(g); g.connect(audio.master); src.start(t);
+  }
+}
 
 function lampShape(t, dt) {
   const bright = !lamp.out && (input.mouseL || input.keys.Space);
@@ -97,6 +125,7 @@ function lampShape(t, dt) {
   lamp.bright = bright;
   if (!lamp.out) {
     lamp.oil -= (bright ? OIL.burnBright : OIL.burn) * dt;
+    if (lamp.oil < 20 && Math.floor(lamp.oil) !== Math.floor(lamp.oil + (bright ? OIL.burnBright : OIL.burn) * dt) && Math.floor(lamp.oil) % 4 === 0) sfx('tick', 0.35);
     if (lamp.oil <= 0) { lamp.oil = 0; lamp.out = true; }
   }
   // power eases toward 0 when the oil is gone, so the light dies gently
@@ -374,14 +403,14 @@ function updateTravelers(dt) {
     const lit = litAmount(t.x, t.y);
     let tx, ty, speed;
     if (lit) {
-      if (t.state !== 'follow') { t.bubble = 1.2; t.seen++; }
+      if (t.state !== 'follow') { t.bubble = 1.2; t.seen++; sfx('seen', 0.35, panOf(t.x), t.yeti ? 0.7 : 1); }
       t.state = 'follow';
       t.warmth = Math.min(1, t.warmth + dt * 0.5);
       const nearDoor = Math.hypot(t.x - door.x, t.y - door.y) < 130;
       tx = nearDoor ? door.x : lamp.sx; ty = nearDoor ? door.y : lamp.sy;
       speed = lamp.bright ? WALK_BRIGHT : WALK;
     } else {
-      if (t.state === 'follow') t.bubble = -1.2; // a little "?" when the light slips away
+      if (t.state === 'follow') { t.bubble = -1.2; sfx('lost', 0.15, panOf(t.x)); } // a little "?" when the light slips away
       t.state = 'lost';
       t.warmth = Math.max(0.25, t.warmth - dt * 0.04);
       t.wander += (Math.random() - 0.5) * dt * 3;
@@ -413,13 +442,21 @@ function updateTravelers(dt) {
     }
     t.x = Math.max(16, Math.min(W - 16, t.x)); t.y = Math.max(160, Math.min(H - 12, t.y));
     const sp = Math.hypot(t.vx, t.vy);
-    if (sp > 4) { t.step += dt * sp * 0.12; if (Math.abs(t.vx) > 3) t.face = t.vx < 0 ? -1 : 1; }
+    if (sp > 4) {
+      const before = Math.floor(t.step);
+      t.step += dt * sp * 0.12; if (Math.abs(t.vx) > 3) t.face = t.vx < 0 ? -1 : 1;
+      // footsteps crunch in the snow (only for those walking in the light)
+      if (Math.floor(t.step) !== before && t.state === 'follow' && time - audio.lastStep > 0.09) {
+        audio.lastStep = time; sfx('step', t.on === 'drift' ? 0.32 : 0.2, panOf(t.x), t.yeti ? 0.7 : 1);
+      }
+    }
     if (t.bubble > 0) t.bubble = Math.max(0, t.bubble - dt); else if (t.bubble < 0) t.bubble = Math.min(0, t.bubble + dt);
     if (Math.hypot(t.x - door.x, t.y - door.y) < 26 && lit) { t.state = 'enter'; t.hop = 0; }
   }
 }
 function onHome(t) {
   lamp.oil = Math.min(100, lamp.oil + OIL.perTraveler);
+  sfx('doorOpen', 0.6, panOf(t.x)); setTimeout(() => { sfx('doorClose', 0.5, panOf(t.x)); sfx('clink', 0.6, 0, 1.1); }, 450);
   game.nightHome++; game.rescued.push(t);
 }
 
@@ -509,6 +546,101 @@ function drawDraftUI() {
   }
 }
 
+// ---------- audio ----------
+// Sound is ON by default. Browsers only allow audio after a gesture, so the
+// AudioContext starts on the first click or key ("Click to light the lamp").
+const SND_FILES = {
+  step: ['footstep_snow_000', 'footstep_snow_001', 'footstep_snow_002', 'footstep_snow_003', 'footstep_snow_004'],
+  doorOpen: ['doorOpen_1'], doorClose: ['doorClose_2'], cloth: ['cloth1', 'cloth2', 'cloth3'], creak: ['creak1'],
+  steady: ['confirmation_002'], clink: ['glass_001'], seen: ['pluck_001'], strike: ['scratch_001'], tick: ['tick_002'],
+  ui: ['select_002'], lost: ['question_001'],
+  jNight: ['jingles_PIZZI00'], jHome: ['jingles_PIZZI01'], jLow: ['jingles_PIZZI09'], jDawn: ['jingles_PIZZI07'],
+};
+const audio = { ctx: null, master: null, muted: false, buf: {}, wind: null, pad: null, lastStep: 0 };
+function audioStart() {
+  if (audio.ctx) { if (audio.ctx.state === 'suspended') audio.ctx.resume(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  const a = audio.ctx = new AC();
+  audio.master = a.createGain(); audio.master.gain.value = audio.muted ? 0 : 0.9; audio.master.connect(a.destination);
+  for (const k in SND_FILES) {
+    audio.buf[k] = [];
+    SND_FILES[k].forEach((f, i) => {
+      fetch('assets/kenney/audio/' + f + '.ogg').then(r => r.arrayBuffer()).then(b => a.decodeAudioData(b))
+        .then(d => { audio.buf[k][i] = d; }).catch(() => {});
+    });
+  }
+  startWind(); startPad();
+}
+function sfx(name, vol = 0.6, pan = 0, rate = 1, tries = 0) {
+  const a = audio.ctx; if (!a) return;
+  const list = (audio.buf[name] || []).filter(Boolean);
+  // right after the first click the files are still decoding: retry briefly
+  if (!list.length || a.state !== 'running') { if (tries < 8) setTimeout(() => sfx(name, vol, pan, rate, tries + 1), 150); return; }
+  const src = a.createBufferSource(); src.buffer = list[Math.floor(Math.random() * list.length)];
+  src.playbackRate.value = rate * (0.94 + Math.random() * 0.12);
+  const g = a.createGain(); g.gain.value = vol;
+  let node = g;
+  if (a.createStereoPanner) { const p = a.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); g.connect(p); node = p; }
+  src.connect(g); node.connect(audio.master); src.start();
+}
+function panOf(x) { return (x / W - 0.5) * 1.4; }
+function noiseBuffer(a, secs) {
+  const b = a.createBuffer(1, a.sampleRate * secs, a.sampleRate), d = b.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < d.length; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5; } // brown noise
+  return b;
+}
+// a bed of wind outside the window: brown noise through a moving low-pass
+function startWind() {
+  const a = audio.ctx, src = a.createBufferSource(); src.buffer = noiseBuffer(a, 4); src.loop = true;
+  const f = a.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 500; f.Q.value = 0.7;
+  const g = a.createGain(); g.gain.value = 0.0;
+  src.connect(f); f.connect(g); g.connect(audio.master); src.start();
+  audio.wind = { f, g };
+}
+// a soft warm pad: slow chords from detuned triangles, very quiet, so the room feels lived in
+function startPad() {
+  const a = audio.ctx, out = a.createGain(); out.gain.value = 0.0;
+  const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
+  out.connect(lp); lp.connect(audio.master);
+  const voices = [];
+  for (let i = 0; i < 3; i++) for (const det of [-6, 6]) {
+    const o = a.createOscillator(); o.type = 'triangle'; o.detune.value = det;
+    const g = a.createGain(); g.gain.value = 0.05; o.connect(g); g.connect(out); o.start(); voices.push({ o, i });
+  }
+  audio.pad = { out, voices, chord: -1 };
+}
+const CHORDS = [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]]; // Am F C G, low and slow
+function updateAudio(dt) {
+  const a = audio.ctx; if (!a) return;
+  const t = a.currentTime;
+  if (audio.wind) {
+    const w = Math.min(1, Math.abs(windX) / 300);
+    const dawn = game.state === 'dawn' ? Math.max(0, 1 - game.t / 3) : 1;
+    audio.wind.g.gain.setTargetAtTime((0.07 + 0.25 * w + 0.12 * game.squall) * dawn, t, 0.2);
+    audio.wind.f.frequency.setTargetAtTime(380 + 900 * w + 300 * game.squall + Math.sin(time * 0.5) * 80, t, 0.3);
+  }
+  if (audio.pad) {
+    const warm = game.state === 'title' ? 0.35 : game.state === 'dawn' ? 1 : 0.5 + 0.06 * Math.min(8, game.nightHome);
+    audio.pad.out.gain.setTargetAtTime(0.32 * warm, t, 0.8);
+    const c = Math.floor(time / 6) % CHORDS.length;
+    if (c !== audio.pad.chord) {
+      audio.pad.chord = c;
+      for (const v of audio.pad.voices) v.o.frequency.setTargetAtTime(440 * Math.pow(2, (CHORDS[c][v.i] - 69) / 12), t, 0.6);
+    }
+  }
+}
+function toggleMute() {
+  audio.muted = !audio.muted;
+  if (audio.master) audio.master.gain.setTargetAtTime(audio.muted ? 0 : 0.9, audio.ctx.currentTime, 0.05);
+}
+const MUTE_BTN = { x: W - 46, y: H - 46, w: 36, h: 36 };
+function drawMute() {
+  const ic = audio.muted ? ICONS.audioOff : ICONS.audioOn;
+  ctx.save(); ctx.globalAlpha = 0.7; ctx.drawImage(ic, MUTE_BTN.x, MUTE_BTN.y, MUTE_BTN.w, MUTE_BTN.h); ctx.restore();
+}
+
 // ---------- HUD ----------
 function text(str, x, y, size, color, align = 'left', shadow = true) {
   ctx.font = size + 'px KPixel, monospace'; ctx.textAlign = align; ctx.textBaseline = 'alphabetic';
@@ -567,7 +699,9 @@ function startNight(i) {
   game.state = 'intro'; game.t = 0;
   onNightStart(i);
 }
-function onNightStart(i) {} function onNightOver(ok) {} function onDawn() {}
+function onNightStart(i) { sfx('strike', 0.7); setTimeout(() => sfx('jNight', 0.45), 300); }
+function onNightOver(ok) { sfx(ok ? 'jHome' : 'jLow', 0.5); }
+function onDawn() { sfx('jDawn', 0.55); }
 
 function updatePlay(dt) {
   const N = NIGHTS[nightIdx];
@@ -674,7 +808,7 @@ function frame(now) {
       break;
     case 'play': updatePlay(dt); break;
     case 'over':
-      if (game.t > 0.8 && (click || P.Enter || P.Space)) { input.mouseL = false; advance(); }
+      if (game.t > 0.8 && (click || P.Enter || P.Space)) { input.mouseL = false; sfx('ui', 0.5); advance(); }
       break;
     case 'dawn':
       lamp.out = true;
@@ -690,6 +824,7 @@ function frame(now) {
   lampShape(time, dt);
   if (game.state === 'play' || game.state === 'over') updateTravelers(dt);
   updateSnow(dt);
+  updateAudio(dt);
   drawScene();
   drawLight();
   if (!PL.dbgNoDark && game.dark > 0) {
@@ -714,6 +849,7 @@ function frame(now) {
   else if (game.state === 'over') { drawHUD(); drawOver(); }
   else if (game.state === 'dawn') drawDawn();
   else if (game.state === 'credits') drawCredits();
+  drawMute();
   requestAnimationFrame(frame);
 }
 function drawPaused() {
@@ -728,7 +864,7 @@ function drawCredits() {
   text('Click to go back', W / 2, 600, 22, '#ffe8c0', 'center');
 }
 requestAnimationFrame(frame);
-window.PL = { lamp, input, travelers, draft, game, NIGHTS, startNight, get home() { return homeCount; }, get night() { return nightIdx; } };
+window.PL = { audio, lamp, input, travelers, draft, game, NIGHTS, startNight, get home() { return homeCount; }, get night() { return nightIdx; } };
 </script>
 </body>
 </html>
